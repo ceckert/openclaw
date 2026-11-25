@@ -1,3 +1,4 @@
+import { getCommandSenderAuthority } from "../../auto-reply/command-sender-authority.js";
 import { getUserTurnTranscriptAdmissionOwner } from "../../sessions/user-turn-transcript-admission.js";
 import type { EmbeddedRunAttemptParams } from "../embedded-agent-runner/run/types.js";
 
@@ -15,7 +16,9 @@ export function buildHarnessHostRequester(
   >,
 ) {
   const channel = attempt.messageChannel ?? attempt.messageProvider;
+  const getAuthenticatedIdentity = getCommandSenderAuthority(attempt);
   return {
+    ...(getAuthenticatedIdentity ? { getAuthenticatedIdentity } : {}),
     ...(channel ? { channel } : {}),
     ...(attempt.agentAccountId ? { accountId: attempt.agentAccountId } : {}),
     ...(attempt.senderId ? { senderId: attempt.senderId } : {}),
