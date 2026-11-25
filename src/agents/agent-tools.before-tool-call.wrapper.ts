@@ -488,6 +488,7 @@ export function wrapToolWithBeforeToolCallHook(
               assertAgentPluginRuntimeCurrent();
               try {
                 outcome.assertAdmissionCurrent?.();
+                outcome.assertExecutionActive?.();
               } catch (error) {
                 recordPreExecutionBlockedToolCall(toolCallId, ctx?.runId);
                 // The generic decision scope would otherwise attribute an allowed call.

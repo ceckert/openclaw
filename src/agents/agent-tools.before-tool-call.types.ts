@@ -124,5 +124,6 @@ export type HookOutcome =
       assertAdmissionCurrent?: () => void;
       ownerDecision?: true;
       approvalResolution?: PluginApprovalResolution;
+      assertExecutionActive?: () => void;
       deferredApproval?: DeferredPluginToolApproval;
     };

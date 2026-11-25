@@ -32,6 +32,7 @@ import {
 import { AgentDatabaseExecutionAdmissionClosedError } from "../../../state/agent-database-admission-error.js";
 import { buildCollectPrompt } from "../../../utils/queue-helpers.js";
 import { bindCommandOwnerAuthority } from "../../command-owner-authority.js";
+import { withCommandSenderAuthority } from "../../command-sender-authority.js";
 import { attachAmbientOverflowContext, attachPendingGroupHistory } from "./ambient-context.js";
 import { collectRuntimeMetadata, resolveFollowupReplyDeliveryKey } from "./delivery-context.js";
 import { runOutsideAdmittedTurnScopes } from "./drain-admission-scope.js";
@@ -101,6 +102,7 @@ function resolveCollectedRun(items: readonly FollowupRun[], source: FollowupRun[
   // opaque admission aggregate records unknown identity at the run boundary.
   const collected = {
     ...source,
+    ...withCommandSenderAuthority({}, undefined),
     senderId: undefined,
     mcpRequesterProfileId: undefined,
     senderName: undefined,
