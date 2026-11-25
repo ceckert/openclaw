@@ -17,10 +17,8 @@ import { getAgentRunContext, isCronOwnedRestartRun } from "../infra/agent-run-re
 import { getGatewayRestartDrainSignal } from "../process/gateway-work-admission.js";
 import { readAgentRunProviderReview } from "../sessions/provider-review-terminal.js";
 import { readReplyOperationAcceptedUserReply } from "../sessions/reply-operation-accepted-reply.js";
-import {
-  AgentDeletionPendingError,
-  retainAgentDeletionTerminalWrite,
-} from "../sessions/session-agent-work-admission.js";
+import { AgentDeletionPendingError } from "../sessions/session-agent-work-admission-error.js";
+import { retainAgentDeletionTerminalWrite } from "../sessions/session-agent-work-admission.js";
 import { findSessionControllerOperationByRunId } from "../sessions/session-controller.queries.js";
 import { parseCronRunScopeSuffix } from "../sessions/session-key-utils.js";
 import { sessionChanges } from "../sessions/session-row-changes.js";
