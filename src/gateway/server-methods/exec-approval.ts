@@ -588,6 +588,7 @@ export function createExecApprovalHandlers(
           resolvedBy,
           resolver,
           operatorReview,
+          assertReviewerCurrent,
           guard,
         }) => {
           if (autoReviewResolution) {
@@ -596,6 +597,7 @@ export function createExecApprovalHandlers(
           const grantOptions = {
             guard,
             operatorReview,
+            assertReviewerCurrent,
             ...(grantExpiresAtMs !== undefined ? { grantExpiresAtMs } : {}),
           };
           return resolver
