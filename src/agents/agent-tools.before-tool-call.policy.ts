@@ -91,6 +91,7 @@ export async function runBeforeToolCallHookForRun(
 ): Promise<HookOutcome> {
   const toolName = normalizeToolPolicyName(args.toolName || "tool");
   const params = args.params;
+  const executionGuards: Array<() => void> = [];
   if (args.ctx?.awaitSessionDiffBaseline) {
     await args.ctx.awaitSessionDiffBaseline();
     args.signal?.throwIfAborted();
@@ -216,6 +217,9 @@ export async function runBeforeToolCallHookForRun(
         trustedApprovalParams = approvalOutcome.params;
         trustedApprovalResolution = approvalOutcome.approvalResolution;
         trustedApprovalGranted = true;
+        if (approvalOutcome.assertExecutionActive) {
+          executionGuards.push(approvalOutcome.assertExecutionActive);
+        }
       }
     }
     const policyAdjustedParams = trustedApprovalParams ?? trustedPolicyResult?.params ?? params;
@@ -319,6 +323,9 @@ export async function runBeforeToolCallHookForRun(
           }
           finalParams = approvalOutcome.params;
           finalApprovalResolution = approvalOutcome.approvalResolution ?? finalApprovalResolution;
+          if (approvalOutcome.assertExecutionActive) {
+            executionGuards.push(approvalOutcome.assertExecutionActive);
+          }
         }
       } else if (
         trustedApprovalBoundary &&
@@ -352,6 +359,14 @@ export async function runBeforeToolCallHookForRun(
     }
     if (finalApprovalResolution) {
       allowed.approvalResolution = finalApprovalResolution;
+    }
+    if (executionGuards.length > 0) {
+      allowed.assertExecutionActive = () => {
+        for (const guard of executionGuards) {
+          guard();
+        }
+      };
+      allowed.assertExecutionActive();
     }
     return allowed;
   } catch (err) {

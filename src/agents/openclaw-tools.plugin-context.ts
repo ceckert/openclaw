@@ -38,6 +38,7 @@ export type OpenClawPluginToolOptions = Pick<
   | "modelContextWindowTokens"
   | "requesterSenderId"
   | "senderIsOwner"
+  | "scheduledRequester"
   | "memoryAudience"
   | "memoryFlush"
   | "conversationReadOrigin"
@@ -164,6 +165,9 @@ export function resolveOpenClawPluginToolInputs(params: {
       requesterSenderId: options?.requesterSenderId ?? undefined,
       requesterProfile: readWebchatMcpRequester({ sessionKey })?.initiatingProfile,
       senderIsOwner: options?.senderIsOwner,
+      ...(options?.scheduledRequester
+        ? { scheduledRequester: { ...options.scheduledRequester } }
+        : {}),
       memoryAudience: options?.memoryAudience,
       memoryFlush: options?.memoryFlush,
       assertMemoryAudienceCurrent: options?.memoryAudience
