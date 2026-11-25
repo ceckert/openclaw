@@ -48,6 +48,7 @@ import {
   isGatewayAdmin,
   isSessionSharingOwnerEquivalent,
   prepareSessionSharingRole,
+  isChannelSessionMember,
   resolveSessionVisibility,
   sharingIdentity,
   type SessionSharingRoleParams,
@@ -158,6 +159,7 @@ export function prepareSessionSharing(
   const roleForTarget = (target: SessionSharingTarget, isMember?: boolean) =>
     resolveRole(target, isMember ?? (prepared && memberForTarget(target).present));
   const entryFilter = createSessionListEntryFilter(params, isCreator, { sessionCap });
+  const checksMembership = sessionCap === "invited" || sessionCap === "none";
   const policy = prepared
     ? prepared.policy
     : params.cfg && resolveOperatorRolePolicy(params.client, params.cfg);
@@ -168,6 +170,7 @@ export function prepareSessionSharing(
       scopes: params.client?.connect.scopes ?? [],
       creator: role === "owner",
       admin: role === "admin",
+      admittedChannelMember: sessionCap === "none" && role === "member",
       member: memberForTarget(target),
       visibility: resolveSessionVisibility(target.entry),
       incognito: target.entry.incognito === true || isIncognitoSessionKey(target.canonicalKey),
@@ -177,12 +180,13 @@ export function prepareSessionSharing(
     identity,
     isCreator,
     sessionCap,
+    checksMembership,
     entryFilter,
     canReadTarget: (target: SessionSharingTarget) =>
       entryFilter?.(
         target.storeKey,
         target.entry,
-        sessionCap === "invited" && memberForTarget(target).present,
+        checksMembership && memberForTarget(target).present,
       ) ?? true,
     roleForTarget,
     accessForTarget,
@@ -667,7 +671,7 @@ export function createSessionListEntryFilter(
 ):
   | ((
       sessionKey: string | undefined,
-      entry: Pick<SessionEntry, "createdActor" | "visibility" | "incognito">,
+      entry: Pick<SessionEntry, "createdActor" | "createdVia" | "visibility" | "incognito">,
       isMember?: boolean,
     ) => boolean)
   | undefined {
@@ -703,14 +707,19 @@ export function createProfileSessionEntryFilter(
   const creatorMatches = isCreator ?? ((actor) => isSessionCreatorProfile(actor, params.profileId));
   return (
     sessionKey: string | undefined,
-    entry: Pick<SessionEntry, "createdActor" | "visibility" | "incognito">,
+    entry: Pick<SessionEntry, "createdActor" | "createdVia" | "visibility" | "incognito">,
     isMember = params.membership &&
       readSessionMemberProfile(params.profileId, params.membership).present,
   ) =>
     entry.incognito !== true &&
     !isIncognitoSessionKey(sessionKey) &&
     (creatorMatches(entry.createdActor) ||
-      (params.sessionCap !== "none" &&
+      ((params.sessionCap !== "none" ||
+        isChannelSessionMember({
+          target: { canonicalKey: sessionKey ?? "", entry },
+          identityId: params.profileId,
+          isMember: isMember === true,
+        })) &&
         // Projection callbacks may pass metadata as the third argument; only true grants membership.
         (params.sessionCap !== "invited" || isMember === true) &&
         resolveSessionVisibility(entry) !== "draft"));

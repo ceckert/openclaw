@@ -295,7 +295,7 @@ export function prepareProjectedSessionPresentation(
   const readLinkedEntry = prepareLinkedSessionEntryFilter(
     projection,
     entryFilter,
-    sharing.sessionCap === "invited" ? sharing.identity?.id : undefined,
+    sharing.checksMembership ? sharing.identity?.id : undefined,
   );
   const canReadLinkedEntry: typeof readLinkedEntry = (key, entry, agentId, storePath) => {
     const owner = agentId ? undefined : resolveRequestedSessionAgentId(cfg, key, undefined, "read");
@@ -777,7 +777,7 @@ export function prepareProjectedSessionPresentation(
         view.partitions = undefined;
       }
       if (!view.selection) {
-        view.invited = entryFilter !== undefined && sharing.sessionCap === "invited";
+        view.invited = entryFilter !== undefined && sharing.checksMembership;
         const { entries, ownerSessionProfiles, ...facets } = select(
           publicationState?.lists.partitions(view),
           view.invited,

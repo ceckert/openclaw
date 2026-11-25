@@ -232,6 +232,10 @@ export type GetReplyOptions = {
     /** This Stop cancelled an active owner of the selected target, not just queued work. */
     onTargetStopped?: () => void;
   };
+  /** An authenticated channel's explicit instruction for this incoming turn, independent of slash commands. */
+  channelRunInput?:
+    | { mode: "followup"; runId: string }
+    | { mode: "steer"; runId: string; allowCollaborativeSteering: boolean };
   /** Optional inbound images (used for webchat attachments). */
   images?: ImageContent[];
   /** Original inline/offloaded attachment order for inbound images. */
