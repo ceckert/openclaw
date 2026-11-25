@@ -27,7 +27,7 @@ export function planMattermostEventRoute(
   const kind = resolveMattermostTrustedChatKind({ channelType: params.channelType });
   const teamId = (params.teamId ?? params.channelInfo?.team_id) || undefined;
   const channelName = params.channelName ?? params.channelInfo?.name ?? "";
-  const channelDisplay = params.channelDisplay ?? params.channelInfo?.display_name ?? channelName;
+  const channelDisplay = params.channelDisplay || params.channelInfo?.display_name || channelName;
   const roomLabel = channelName ? `#${channelName}` : channelDisplay || `#${params.channelId}`;
   const route = monitor.core.channel.routing.resolveAgentRoute({
     cfg: monitor.cfg,
@@ -44,6 +44,7 @@ export function planMattermostEventRoute(
     kind,
     postId: params.postId,
     replyToMode: resolveMattermostReplyToMode(monitor.account, kind),
+    threadSessionScope: monitor.account.config.threadSessionScope,
     threadRootId: params.threadRootId,
   });
   const to = kind === "direct" ? `user:${params.senderId}` : `channel:${params.channelId}`;
