@@ -142,6 +142,13 @@ export function createSqliteDatabaseDescriptorOwner(
         params.assertCurrent();
         return observed;
       }
+      const retiredAgentId = privateStaging ? undefined : getDeletedAgentDatabaseOwner(filename);
+      const retiredAgentCustody =
+        retiredAgentId === undefined ? undefined : params.retiredAgentCustody;
+      if (retiredAgentId !== undefined && retiredAgentCustody?.agentId !== retiredAgentId) {
+        return undefined;
+      }
+      retiredAgentCustody?.assertCurrent();
       const custody = exists ? state.registry.getDescriptorCustody(key) : undefined;
       if (custody) {
         assertDatabaseFileIdentity(custody.file, observed);
@@ -159,13 +166,6 @@ export function createSqliteDatabaseDescriptorOwner(
       }
       if (!custody && !privateStaging) {
         params.assertCurrent();
-        const detachedAgentId = getDeletedAgentDatabaseOwner(filename);
-        if (detachedAgentId !== undefined) {
-          if (params.retiredAgentCustody?.agentId !== detachedAgentId) {
-            return undefined;
-          }
-          params.retiredAgentCustody.assertCurrent();
-        }
       }
       const accepted =
         !custody && !privateStaging && params.retainAcquisition ? createDeferredCore() : undefined;
@@ -236,6 +236,10 @@ export function createSqliteDatabaseDescriptorOwner(
           }
         }
         params.assertCurrent();
+        retiredAgentCustody?.assertCurrent();
+        if (!privateStaging && getDeletedAgentDatabaseOwner(filename) !== retiredAgentId) {
+          return undefined;
+        }
         const record = state.registry.retainDescriptor(physical.canonicalPath, descriptor, opened);
         rollbackDescriptor = undefined;
         state.registry.observeLocation(filename, record.identity);
