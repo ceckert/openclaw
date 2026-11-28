@@ -143,7 +143,7 @@ async function deleteGatewayAgentAttempt(
   context: GatewayRequestContext,
   options: AgentRemovalOptions & { retry: RetryOptions },
 ): Promise<AgentsDeleteResult> {
-  const result = await withPreparedAgentRemoval(
+  const result = await withPreparedAgentRemoval<AgentsDeleteResult>(
     agentId,
     requestedDeleteFiles,
     context,
