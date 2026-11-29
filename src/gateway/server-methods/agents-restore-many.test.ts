@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getConfigWriteAfterCommit } from "../../config/runtime-write-application.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { resolveAgentCreationClaimAgentId } from "../../state/agent-creation-claim.js";
 import { OPENCLAW_AGENT_SCHEMA_VERSION } from "../../state/openclaw-agent-db-contract.js";
@@ -13,7 +14,9 @@ const mocks = vi.hoisted(() => ({
   inspect: vi.fn(),
   journal: vi.fn(),
   publish: vi.fn(),
+  notify: vi.fn(),
   preparePublication: vi.fn(),
+  revive: vi.fn(),
   settle: vi.fn(),
 }));
 vi.mock("../../infra/database-engine/context.js", async (importOriginal) => {
@@ -45,6 +48,9 @@ vi.mock("../../state/openclaw-agent-schema-inspection-worker.js", async (importO
     [Symbol.asyncDispose]: async () => {},
   }),
 }));
+vi.mock("../server-reload-agent-databases.js", () => ({
+  reviveAgentDatabasesAfterConfigCommit: mocks.revive,
+}));
 vi.mock("../../config/config.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../config/config.js")>()),
   withConfigMutationExclusive: (run: (config: OpenClawConfig) => Promise<unknown>) =>
@@ -54,13 +60,21 @@ vi.mock("../../config/config.js", async (importOriginal) => ({
     writeOptions,
   }: {
     transform: (config: OpenClawConfig) => { nextConfig: OpenClawConfig };
-    writeOptions: { beforeCommit?: () => void | Promise<void> };
+    writeOptions: {
+      beforeCommit?: () => void | Promise<void>;
+      afterCommit?: () => void | Promise<void>;
+    };
   }) => {
     const { nextConfig } = transform(mocks.config);
     await mocks.preparePublication();
     await writeOptions.beforeCommit?.();
     mocks.publish(nextConfig);
     mocks.config = nextConfig;
+    try {
+      await getConfigWriteAfterCommit(writeOptions)?.();
+    } finally {
+      mocks.notify(nextConfig);
+    }
   },
 }));
 
@@ -162,6 +176,60 @@ describe("retained PostgreSQL roster", () => {
     });
     expect(mocks.publish).toHaveBeenCalledTimes(1);
     expect(mocks.settle.mock.calls).toEqual(journals.map((journal) => [journal]));
+  });
+
+  it("revives retired readers before settling tombstones and before notifying reload", async () => {
+    const events: string[] = [];
+    const journals = request.agents.map(({ agentId, workspace }) => {
+      const agentDir = path.join(directory, "agents", agentId, "agent");
+      return {
+        agentId,
+        agentDir,
+        workspaceDir: workspace,
+        databasePaths: [path.join(agentDir, "openclaw-agent.sqlite")],
+        cleanupCompleted: true,
+        deleteFiles: false,
+        operationId: `retained-delete-${agentId}`,
+      };
+    });
+    mocks.journal.mockImplementation(async (id: string) =>
+      journals.find(({ agentId }) => agentId === id),
+    );
+    mocks.publish.mockImplementation(() => {
+      events.push("publish");
+    });
+    mocks.revive.mockImplementation(async (agentIds: readonly string[]) => {
+      events.push(`revive:${agentIds.join(",")}`);
+    });
+    mocks.settle.mockImplementation(async (deletion?: { operationId?: string }) => {
+      if (deletion?.operationId) {
+        events.push(`settle:${deletion.operationId}`);
+      }
+    });
+    mocks.notify.mockImplementation(() => {
+      events.push("notify");
+    });
+
+    await expect(restoreRetainedPostgresRoster(request)).resolves.toMatchObject({
+      published: true,
+    });
+    expect(events).toEqual([
+      "publish",
+      "revive:first,second",
+      "settle:retained-delete-first",
+      "settle:retained-delete-second",
+      "notify",
+    ]);
+
+    events.length = 0;
+    await expect(restoreRetainedPostgresRoster(request)).resolves.toMatchObject({
+      published: false,
+    });
+    expect(events).toEqual([
+      "revive:first,second",
+      "settle:retained-delete-first",
+      "settle:retained-delete-second",
+    ]);
   });
 
   it("resumes tombstone settlement after publication without changing config", async () => {

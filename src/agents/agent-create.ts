@@ -13,7 +13,10 @@ import {
   withConfigMutationExclusive,
 } from "../config/config.js";
 import type { ReadConfigFileSnapshotForWriteResult } from "../config/io.js";
-import type { LegacyMainSessionMigrationOutcome } from "../config/sessions/legacy-main-session-migration.contract.js";
+import {
+  attachConfigWriteAfterCommit,
+  getConfigWriteAfterCommit,
+} from "../config/runtime-write-application.js";
 import { migrateLegacyMainSessionKeys } from "../config/sessions/legacy-main-session-migration.js";
 import { resolveSessionTranscriptsDirForAgent } from "../config/sessions/paths.js";
 import type { OptionalBootstrapFileName } from "../config/types.agent-defaults.js";
@@ -36,6 +39,8 @@ import { writeIdentityFile } from "./agent-create-identity.js";
 import {
   admitConfiguredAgentRestoration,
   bindAgentCreationStoreMigration,
+  createAgentPostCommitSettlement,
+  describeLegacySessionOutcome,
   resolveOptionalAgentCreationPath,
   rollbackStagedAgentConfig,
   settleAgentCreationTombstone,
@@ -135,6 +140,8 @@ type CreateAgentParams = {
   deferInitialization?: true;
   /** Observe published config before post-commit bookkeeping that may still fail. */
   onCommitted?: (result: CreateAgentSuccess & { config: OpenClawConfig }) => void;
+  /** Revive retired readers after config commit and before tombstone settlement or reload notification. */
+  afterConfigCommit?: (agentId: string) => void | Promise<void>;
   /** Provider cadence resolved from staged onboarding before config publication. */
   proactiveCadenceMs?: number;
   provenance?: { createdVia: AgentCreatedVia; creatorAgentId?: string };
@@ -175,32 +182,6 @@ export function validateAgentIdInput(
 
 function isInjectedBootstrapMainEntry(entry: CreateAgentEntry | undefined): boolean {
   return entry?.id === BOOTSTRAP_AGENT_ID && Object.keys(entry).every((key) => key === "id");
-}
-
-function describeLegacySessionOutcome(outcome: LegacyMainSessionMigrationOutcome): string {
-  const claims = (outcome.sourceKeys ?? []).map(
-    (key, index) => `${outcome.paths?.[index] ?? outcome.paths?.[0] ?? "session store"}#${key}`,
-  );
-  switch (outcome.kind) {
-    case "divergent-aliases":
-    case "divergent-canonical":
-      return `${outcome.kind} for ${outcome.canonicalKey ?? "the current session"}; preserved claims ${claims.join(", ") || "could not be reconciled"} must be quarantined`;
-    case "legacy-json-store":
-      return `legacy JSON session store ${outcome.paths?.join(", ") ?? "requires import"}`;
-    case "store-unreadable":
-      return `unreadable session store ${outcome.paths?.join(", ") ?? "unknown"}${outcome.detail ? ` (${outcome.detail})` : ""}`;
-    case "migrated-in-place":
-    case "migrated-cross-store":
-    case "canonical-exists-identical":
-      return `legacy claim ${claims.join(", ") || outcome.canonicalKey || "requires migration"}`;
-    case "not-armed":
-      return outcome.detail === "owner-unresolved"
-        ? "legacy main sessions have no unambiguous configured owner; set agents.defaults.sessionStore.agentId to the intended live owner"
-        : `legacy main session migration is not armed (${outcome.detail ?? "unknown reason"})`;
-    case "no-legacy-rows":
-      return "the current session-store layout has no matching completed migration ledger";
-  }
-  return outcome.kind satisfies never;
 }
 
 async function evaluateMainCreationGate(
@@ -387,28 +368,42 @@ export async function createAgent(params: CreateAgentParams): Promise<CreateAgen
         assertCurrent: beforePersistentApply,
       });
       let tombstoneClaimed = false;
+      const postCommit = createAgentPostCommitSettlement({
+        agentId,
+        deletion,
+        afterConfigCommit: params.afterConfigCommit,
+        isTombstoneClaimed: () => tombstoneClaimed,
+        isRestoredConfiguredDeletion: () => restoredConfiguredDeletion,
+        assertCurrent: beforePersistentApply,
+      });
       const committed = await withCreationClaim((settle) =>
         transformConfig<CreateAgentSuccess>({
           afterWrite: { mode: "auto" },
           maxAttempts: 1,
-          writeOptions: {
-            ...params.stagedConfig?.writeSnapshot.writeOptions,
-            beforeCommit: async () => {
-              await params.stagedConfig?.writeSnapshot.writeOptions.beforeCommit?.();
-              await settle();
+          writeOptions: attachConfigWriteAfterCommit(
+            {
+              ...params.stagedConfig?.writeSnapshot.writeOptions,
+              beforeCommit: async () => {
+                await params.stagedConfig?.writeSnapshot.writeOptions.beforeCommit?.();
+                await settle();
+              },
+              ...(params.bootstrapFirstAgent
+                ? { allowedAgentRosterRemovals: [BOOTSTRAP_AGENT_ID] }
+                : {}),
+              assertConfigPathForWrite: () => {
+                params.stagedConfig?.writeSnapshot.writeOptions.assertConfigPathForWrite?.();
+                beforePersistentApply();
+              },
+              assertBeforePublish: () => {
+                params.stagedConfig?.writeSnapshot.writeOptions.assertBeforePublish?.();
+                params.assertBeforePublish?.();
+              },
             },
-            ...(params.bootstrapFirstAgent
-              ? { allowedAgentRosterRemovals: [BOOTSTRAP_AGENT_ID] }
-              : {}),
-            assertConfigPathForWrite: () => {
-              params.stagedConfig?.writeSnapshot.writeOptions.assertConfigPathForWrite?.();
-              beforePersistentApply();
+            async () => {
+              await getConfigWriteAfterCommit(params.stagedConfig?.writeSnapshot.writeOptions)?.();
+              await postCommit.afterCommit();
             },
-            assertBeforePublish: () => {
-              params.stagedConfig?.writeSnapshot.writeOptions.assertBeforePublish?.();
-              params.assertBeforePublish?.();
-            },
-          },
+          ),
           transform: async (currentConfig, context) => {
             if (
               (params.stagedConfig || Object.hasOwn(params, "expectedConfigHash")) &&
@@ -480,6 +475,7 @@ export async function createAgent(params: CreateAgentParams): Promise<CreateAgen
                     !isInjectedBootstrapMainEntry(existingEntry) ||
                     context.snapshot.exists)))
             ) {
+              postCommit.recordStatus("existing");
               return {
                 nextConfig: currentConfig,
                 result: {
@@ -646,10 +642,12 @@ export async function createAgent(params: CreateAgentParams): Promise<CreateAgen
               assertHost,
             );
 
+            const status = existingIndex >= 0 ? "existing" : "created";
+            postCommit.recordStatus(status);
             return {
               nextConfig,
               result: {
-                status: existingIndex >= 0 ? "existing" : "created",
+                status,
                 agentId,
                 name: safeName,
                 workspace: workspace.dir,
@@ -678,12 +676,7 @@ export async function createAgent(params: CreateAgentParams): Promise<CreateAgen
       if (committedReceipt) {
         await withCreationClaim(async () => await committedReceipt.commit());
       }
-      await settleAgentCreationTombstone(
-        !tombstoneClaimed && (result.status === "created" || restoredConfiguredDeletion)
-          ? deletion
-          : undefined,
-        restoredConfiguredDeletion ? beforePersistentApply : undefined,
-      );
+      await postCommit.run(result.status);
       if (result.status === "created") {
         await recordAgentProvenance(agentId, params.provenance ?? { createdVia: "operator" });
         if (!params.deferInitialization) {
