@@ -12,7 +12,10 @@ import { applyAgentConfig, listAgentEntries } from "../../commands/agents.config
 import { withConfigMutationExclusive } from "../../config/config.js";
 import type { ConfigWriteOptions } from "../../config/io.js";
 import { resolveAgentModelPrimaryValue } from "../../config/model-input.js";
-import { copyRuntimeConfigWriteApplication } from "../../config/runtime-write-application.js";
+import {
+  attachConfigWriteAfterCommit,
+  copyRuntimeConfigWriteApplication,
+} from "../../config/runtime-write-application.js";
 import { resolveConfiguredAgentDatabaseTargets } from "../../config/sessions/targets.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { getDatabaseEngineInput } from "../../infra/database-engine/context.js";
@@ -26,6 +29,7 @@ import {
 import { OPENCLAW_AGENT_SCHEMA_VERSION } from "../../state/openclaw-agent-db-contract.js";
 import { isSameOpenClawAgentDatabasePath } from "../../state/openclaw-agent-db.paths.js";
 import { createAgentSchemaInspectionWorker } from "../../state/openclaw-agent-schema-inspection-worker.js";
+import { reviveAgentDatabasesAfterConfigCommit } from "../server-reload-agent-databases.js";
 import { AgentRosterRestoreError, publishRetainedAgentRoster } from "./agents-config-mutations.js";
 
 type RestoreAgent = AgentsRestoreManyParams["agents"][number];
@@ -99,6 +103,7 @@ export async function restoreRetainedPostgresRoster(params: {
   agents: readonly RestoreAgent[];
   assertCurrent: () => void;
   writeOptions: ConfigWriteOptions;
+  warn?: (message: string) => void;
 }) {
   if (!getDatabaseEngineInput("agent")) {
     throw new AgentRosterRestoreError("Retained roster restore requires PostgreSQL agent storage.");
@@ -196,25 +201,35 @@ export async function restoreRetainedPostgresRoster(params: {
     }
     assertCurrent();
     const published = nextConfig !== config;
+    const reviveAndSettle = async () => {
+      await reviveAgentDatabasesAfterConfigCommit(
+        agents.map(({ agentId }) => agentId),
+        params.warn ?? (() => {}),
+      );
+      for (const { deletion } of retained) {
+        await settleAgentCreationTombstone(deletion);
+      }
+    };
     if (published) {
       const agentIds = retained.flatMap(({ agent, deletion }) => (deletion ? [agent.agentId] : []));
       await runWithAgentCreationClaim({ agentIds }, async (settle) => {
-        const writeOptions = copyRuntimeConfigWriteApplication(params.writeOptions, {
-          ...params.writeOptions,
-          assertConfigPathForWrite: assertCurrent,
-          beforeCommit: async () => {
-            assertCurrent();
-            await params.writeOptions.beforeCommit?.();
-            await settle();
-          },
-        });
+        const writeOptions = attachConfigWriteAfterCommit(
+          copyRuntimeConfigWriteApplication(params.writeOptions, {
+            ...params.writeOptions,
+            assertConfigPathForWrite: assertCurrent,
+            beforeCommit: async () => {
+              assertCurrent();
+              await params.writeOptions.beforeCommit?.();
+              await settle();
+            },
+          }),
+          reviveAndSettle,
+        );
         await publishRetainedAgentRoster(config, nextConfig, writeOptions);
       });
-    }
-    // Completed retain-only tombstones are settled after the roster commit, as in
-    // single-agent restoration. Exact replay resumes settlement without a new write.
-    for (const { deletion } of retained) {
-      await settleAgentCreationTombstone(deletion);
+    } else {
+      // Exact replay resumes reader revival and tombstone settlement without a new write.
+      await reviveAndSettle();
     }
     return { agents, published };
   });
