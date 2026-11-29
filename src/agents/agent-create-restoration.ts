@@ -1,3 +1,4 @@
+import type { LegacyMainSessionMigrationOutcome } from "../config/sessions/legacy-main-session-migration.contract.js";
 import { createSessionWorkerExecutionSource } from "../config/sessions/session-worker-execution-source.js";
 import { resolveConfiguredAgentDatabaseTargets } from "../config/sessions/targets.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
@@ -184,9 +185,72 @@ export async function settleAgentCreationTombstone(
   }
 }
 
+export function createAgentPostCommitSettlement(params: {
+  agentId: string;
+  deletion: AgentDeletionJournalEntry | undefined;
+  afterConfigCommit?: (agentId: string) => void | Promise<void>;
+  isTombstoneClaimed: () => boolean;
+  isRestoredConfiguredDeletion: () => boolean;
+  assertCurrent: () => void;
+}) {
+  let handled = false;
+  let committedStatus: "created" | "existing" | undefined;
+  const run = async (status: "created" | "existing") => {
+    if (handled) {
+      return;
+    }
+    handled = true;
+    await params.afterConfigCommit?.(params.agentId);
+    const restored = params.isRestoredConfiguredDeletion();
+    await settleAgentCreationTombstone(
+      !params.isTombstoneClaimed() && (status === "created" || restored)
+        ? params.deletion
+        : undefined,
+      restored ? params.assertCurrent : undefined,
+    );
+  };
+  return {
+    recordStatus: (status: "created" | "existing") => {
+      committedStatus = status;
+    },
+    afterCommit: async () => {
+      if (committedStatus) {
+        await run(committedStatus);
+      }
+    },
+    run,
+  };
+}
+
 export function resolveOptionalAgentCreationPath(input: string | undefined): string | undefined {
   const trimmed = input?.trim();
   return trimmed ? resolveUserPath(trimmed) : undefined;
+}
+
+export function describeLegacySessionOutcome(outcome: LegacyMainSessionMigrationOutcome): string {
+  const claims = (outcome.sourceKeys ?? []).map(
+    (key, index) => `${outcome.paths?.[index] ?? outcome.paths?.[0] ?? "session store"}#${key}`,
+  );
+  switch (outcome.kind) {
+    case "divergent-aliases":
+    case "divergent-canonical":
+      return `${outcome.kind} for ${outcome.canonicalKey ?? "the current session"}; preserved claims ${claims.join(", ") || "could not be reconciled"} must be quarantined`;
+    case "legacy-json-store":
+      return `legacy JSON session store ${outcome.paths?.join(", ") ?? "requires import"}`;
+    case "store-unreadable":
+      return `unreadable session store ${outcome.paths?.join(", ") ?? "unknown"}${outcome.detail ? ` (${outcome.detail})` : ""}`;
+    case "migrated-in-place":
+    case "migrated-cross-store":
+    case "canonical-exists-identical":
+      return `legacy claim ${claims.join(", ") || outcome.canonicalKey || "requires migration"}`;
+    case "not-armed":
+      return outcome.detail === "owner-unresolved"
+        ? "legacy main sessions have no unambiguous configured owner; set agents.defaults.sessionStore.agentId to the intended live owner"
+        : `legacy main session migration is not armed (${outcome.detail ?? "unknown reason"})`;
+    case "no-legacy-rows":
+      return "the current session-store layout has no matching completed migration ledger";
+  }
+  return outcome.kind satisfies never;
 }
 
 export async function rollbackStagedAgentConfig(
