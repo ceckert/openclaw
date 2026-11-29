@@ -41,6 +41,7 @@ type RuntimeConfigWriteApplication = {
 };
 
 const runtimeConfigWriteApplications = new WeakMap<object, RuntimeConfigWriteApplication>();
+const configWriteAfterCommits = new WeakMap<object, () => void | Promise<void>>();
 
 /** Creates a single-owner receipt for one persisted config write. */
 export function createRuntimeConfigWriteApplication(
@@ -98,11 +99,40 @@ export function attachRuntimeConfigWriteApplication<T extends object>(
   return target;
 }
 
+/** Attaches post-commit bookkeeping that runs after persistence and before reload notification. */
+export function attachConfigWriteAfterCommit<T extends object>(
+  target: T,
+  afterCommit: (() => void | Promise<void>) | undefined,
+): T {
+  if (!afterCommit) {
+    return target;
+  }
+  const existing = configWriteAfterCommits.get(target);
+  configWriteAfterCommits.set(
+    target,
+    existing
+      ? async () => {
+          await existing();
+          await afterCommit();
+        }
+      : afterCommit,
+  );
+  return target;
+}
+
+/** Returns private post-commit bookkeeping attached to a config write options carrier. */
+export function getConfigWriteAfterCommit(
+  target: object | undefined,
+): (() => void | Promise<void>) | undefined {
+  return target ? configWriteAfterCommits.get(target) : undefined;
+}
+
 /** Copies a private application receipt when rebuilding an internal write carrier. */
 export function copyRuntimeConfigWriteApplication<T extends object>(
   source: object | undefined,
   target: T,
 ): T {
+  attachConfigWriteAfterCommit(target, getConfigWriteAfterCommit(source));
   return attachRuntimeConfigWriteApplication(
     target,
     source ? runtimeConfigWriteApplications.get(source) : undefined,
@@ -114,6 +144,31 @@ export function getRuntimeConfigWriteApplication(
   target: object,
 ): RuntimeConfigWriteApplication | undefined {
   return runtimeConfigWriteApplications.get(target);
+}
+
+export function createDeferredCommittedWriteNotification(
+  writeOptions: object | undefined,
+  notify: () => void,
+) {
+  const afterCommit = getConfigWriteAfterCommit(writeOptions);
+  let pending = false;
+  return {
+    notifyCommittedWrite: afterCommit
+      ? () => {
+          pending = true;
+        }
+      : notify,
+    flush: async () => {
+      if (!pending) {
+        return;
+      }
+      try {
+        await afterCommit?.();
+      } finally {
+        notify();
+      }
+    },
+  };
 }
 
 export function publishRuntimeConfigWrite(params: {
