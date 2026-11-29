@@ -163,11 +163,8 @@ export const agentsHandlers: GatewayRequestHandlers = {
           agents: params.agents,
           assertCurrent,
           writeOptions: application.attach({}),
+          warn: (message) => context.logGateway.warn(message),
         });
-        await reviveAgentDatabasesAfterConfigCommit(
-          agents.map(({ agentId }) => agentId),
-          (message) => context.logGateway.warn(message),
-        );
         if (published && !(await application.confirm())) {
           return;
         }
@@ -265,6 +262,12 @@ export const agentsHandlers: GatewayRequestHandlers = {
             client,
             context,
           }),
+          afterConfigCommit: async (agentId) => {
+            diagnostics?.mark("reviveDatabases");
+            await reviveAgentDatabasesAfterConfigCommit([agentId], (message) =>
+              context.logGateway.warn(message),
+            );
+          },
         },
         application.attach({}),
       );
@@ -272,10 +275,6 @@ export const agentsHandlers: GatewayRequestHandlers = {
         respond(false, undefined, errorShape(ErrorCodes.INVALID_REQUEST, result.message));
         return;
       }
-      diagnostics?.mark("reviveDatabases");
-      await reviveAgentDatabasesAfterConfigCommit([result.agentId], (message) =>
-        context.logGateway.warn(message),
-      );
       diagnostics?.mark("applyConfig");
       let applicationError: string | undefined;
       const applied = await application.confirm(
