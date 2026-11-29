@@ -22,6 +22,7 @@ import {
 } from "../config/config.js";
 import { resolveAgentModelPrimaryValue } from "../config/model-input.js";
 import { registerSessionMaintenancePreserveKeysProvider } from "../config/sessions/store-maintenance-preserve.js";
+import { captureDeletedAgentDatabaseFences } from "../infra/agent-database-readers.js";
 import { acquireGatewayLock } from "../infra/gateway-lock.js";
 import type { GatewayScheduler } from "../infra/gateway-scheduler.js";
 import { resolveRuntimeWorkerArgv, resolveRuntimeWorkerUrl } from "../infra/runtime-worker-url.js";
@@ -448,7 +449,9 @@ it.each(["keep-files deletion", "detach"] as const)(
     await matches(rpc("sessions.create", { agentId: peer, key: peerKey }), { key: peerKey });
     const keepFiles = { agentId: id, deleteFiles: false };
     const remove = () =>
-      removal === "detach" ? rpc("agents.detach", { agentId: id }) : rpc("agents.delete", keepFiles);
+      removal === "detach"
+        ? rpc("agents.detach", { agentId: id })
+        : rpc("agents.delete", keepFiles);
     await matches(remove(), { ok: true, agentId: id });
     const journal = await readAgentDeletionJournalAsync(id);
     expect(journal).toMatchObject({
@@ -493,6 +496,80 @@ it.each(["keep-files deletion", "detach"] as const)(
     expect(recoveryRestart).not.toHaveBeenCalled();
   },
 );
+
+it("waits for reader revival and tombstone settlement before notifying reload for a returning detached agent", async ({
+  signal,
+}) => {
+  const id = "returning-detached-agent";
+  const workspace = path.join(state.home, id);
+  await matches(rpc("agents.create", { name: id, workspace }), { agentId: id });
+  await matches(rpc("sessions.create", { agentId: id, key: `agent:${id}:chat` }), {
+    key: `agent:${id}:chat`,
+  });
+  await matches(rpc("agents.detach", { agentId: id }), { ok: true, agentId: id });
+  expect(captureDeletedAgentDatabaseFences().some(([, fencedId]) => fencedId === id)).toBe(true);
+
+  const previousRevive = revivalSpy?.getMockImplementation();
+  const reviveEntered = createDeferred();
+  const releaseRevive = createDeferred();
+  let configWriteNotifiedBeforeRevival = false;
+  let fencedAtConfigWrite: boolean | undefined;
+  let tombstonePresentAtRevivalEntry: boolean | undefined;
+  let tombstonePresentAtConfigWrite: boolean | undefined;
+  const unsubscribe = registerConfigWriteListener((event) => {
+    if (!event.sourceConfig.agents?.entries?.[id]) {
+      return;
+    }
+    if (tombstonePresentAtRevivalEntry === undefined) {
+      configWriteNotifiedBeforeRevival = true;
+    }
+    fencedAtConfigWrite = captureDeletedAgentDatabaseFences().some(
+      ([, fencedId]) => fencedId === id,
+    );
+  });
+  revivalSpy?.mockImplementation(async (agentIds, warn) => {
+    if (agentIds.length === 1 && agentIds[0] === id) {
+      tombstonePresentAtRevivalEntry = Boolean(await readAgentDeletionJournalAsync(id));
+      reviveEntered.resolve();
+      await releaseRevive.promise;
+    }
+    if (previousRevive) {
+      await previousRevive(agentIds, warn);
+    }
+  });
+
+  const recreate = rpc("agents.create", { name: id, workspace });
+  try {
+    await withinTest(
+      awaitGateBeforeSettlement(
+        reviveEntered.promise,
+        recreate,
+        "Returning agent did not reach reader revival",
+      ),
+      signal,
+    );
+    expect(tombstonePresentAtRevivalEntry).toBe(true);
+    expect(configWriteNotifiedBeforeRevival).toBe(false);
+    expect(fencedAtConfigWrite).toBeUndefined();
+    releaseRevive.resolve();
+    await matches(withinTest(recreate, signal), { agentId: id });
+    tombstonePresentAtConfigWrite = Boolean(await readAgentDeletionJournalAsync(id));
+  } finally {
+    unsubscribe();
+    releaseRevive.resolve();
+    if (previousRevive) {
+      revivalSpy?.mockImplementation(previousRevive);
+    }
+  }
+  expect(configWriteNotifiedBeforeRevival).toBe(false);
+  expect(fencedAtConfigWrite).toBe(false);
+  expect(tombstonePresentAtConfigWrite).toBe(false);
+  await matches(rpc("agents.list", {}), roster({ id }));
+  await matches(rpc("sessions.list", { agentId: id }), {
+    sessions: expect.arrayContaining([expect.objectContaining({ key: `agent:${id}:chat` })]),
+  });
+  expect(recoveryRestart).not.toHaveBeenCalled();
+});
 
 it("reports unavailable publication and saved-only mutations", async ({ signal }) => {
   assert.isDefined(reloadScheduler);
