@@ -64,7 +64,9 @@ it("admits a retired database through the worker broker only with its matching l
       existingOnly: true,
     };
     const assertCurrent = vi.fn();
-    await expect(prepareSqliteWorkerDatabaseAdmission(options)).rejects.toThrow();
+    await expect(prepareSqliteWorkerDatabaseAdmission(options)).rejects.toThrow(
+      `SQLite worker database path is fenced for retired agent "${agentId}"`,
+    );
     await expect(
       prepareSqliteWorkerDatabaseAdmission({
         ...options,
@@ -72,6 +74,8 @@ it("admits a retired database through the worker broker only with its matching l
       }),
     ).resolves.toMatchObject({ databasePath });
     expect(assertCurrent).toHaveBeenCalledTimes(2);
-    await expect(prepareSqliteWorkerDatabaseAdmission(options)).rejects.toThrow();
+    await expect(prepareSqliteWorkerDatabaseAdmission(options)).rejects.toThrow(
+      `SQLite worker database path is fenced for retired agent "${agentId}"`,
+    );
   });
 });
