@@ -158,14 +158,16 @@ describe("trusted plugin selected session facts", () => {
       expect((await facts.read([channelKey])).sessions).toEqual([]);
       const revoked = await selected();
       expect(revoked.sessions.map((row) => row.key)).not.toContain(channelKey);
-      expect(fact(revoked, sibling)).toBe(unchanged);
+      expect(revoked.scope).not.toBe(granted.scope);
+      expect(fact(revoked, sibling)).toStrictEqual(unchanged);
       await addSessionMemberInWorker(scope, {
         identityId: fixture.profile.id,
         addedBy: "channel-sync",
       });
       const restored = await selected();
       expect(restored.sessions.map((row) => row.key)).toContain(channelKey);
-      expect(fact(restored, sibling)).toBe(unchanged);
+      expect(restored.scope).not.toBe(revoked.scope);
+      expect(fact(restored, sibling)).toStrictEqual(unchanged);
     }));
 
   it.each(["config-presentation", "secret registry"] as const)(
