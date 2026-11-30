@@ -11,6 +11,10 @@ import {
   cronCommandPayloadSchema,
   cronScriptPayloadSchema,
 } from "./cron-shared.js";
+import {
+  CronScheduledToolPolicySchema,
+  CronToolsAllowProvenanceSchema,
+} from "./cron-tool-authority.js";
 import { FailoverReasonSchema } from "./failover-reason.js";
 import { ChatHistoryActivitySchema } from "./logs-chat.js";
 import { NonEmptyString } from "./primitives.js";
@@ -78,34 +82,6 @@ const CronOwnerSchema = closedObject({
   agentId: Type.Optional(NonEmptyString),
   sessionKey: Type.Optional(NonEmptyString),
   accountId: Type.Optional(NonEmptyString),
-});
-const CronScheduledToolPolicySchema = Type.Union([
-  closedObject({ version: Type.Literal(1), mode: Type.Literal("trusted") }),
-  closedObject({
-    version: Type.Literal(1),
-    mode: Type.Literal("account"),
-    ownerSessionKey: NonEmptyString,
-    ownerAccountId: NonEmptyString,
-  }),
-]);
-const CronScheduledToolCallerOriginSchema = Type.Union([
-  closedObject({ kind: Type.Literal("external"), channel: NonBlankString }),
-  closedObject({ kind: Type.Literal("local") }),
-  closedObject({ kind: Type.Literal("unknown") }),
-]);
-/** Recorded creator of a scheduled tool cap; operator-only on read and on restoring cron.add. */
-const CronToolsAllowProvenanceSchema = closedObject({
-  version: Type.Literal(1),
-  source: stringLiteralUnion(["final-executable-surface", "authenticated-requester"]),
-  callerOrigin: Type.Optional(CronScheduledToolCallerOriginSchema),
-  channelRequester: Type.Optional(
-    closedObject({
-      version: Type.Literal(1),
-      channel: NonBlankString,
-      accountId: NonBlankString,
-      senderId: NonBlankString,
-    }),
-  ),
 });
 const CronAnnounceChannelSchema = Type.Union([Type.Literal("last"), NonBlankString]);
 const CronRunDiagnosticSeveritySchema = stringLiteralUnion(["info", "warn", "error"]);
