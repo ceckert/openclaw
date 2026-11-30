@@ -2505,7 +2505,7 @@ describe("gateway channel hot reload handlers", () => {
   });
 
   it.each(["unlisted", "unresolvable", "already whole-channel"] as const)(
-    "restarts the whole channel once when account targets are %s",
+    "applies the scoped restart plan when account targets are %s",
     async (reason) => {
       const events: string[] = [];
       const channels = createRecordedChannelHandlers(events);
@@ -2530,7 +2530,11 @@ describe("gateway channel hot reload handlers", () => {
           },
         );
       });
-      expect(events).toEqual(["stop:discord:undefined", "start:discord:undefined"]);
+      expect(events).toEqual(
+        reason === "unlisted"
+          ? ["stop:discord:removed-account"]
+          : ["stop:discord:undefined", "start:discord:undefined"],
+      );
       if (reason === "unresolvable") {
         expect(logChannels.info).toHaveBeenCalledWith(
           "promoting discord account reload to whole-channel restart after account resolution failed: account resolution failed",
