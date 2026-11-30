@@ -48,7 +48,8 @@ vi.mock("../../state/openclaw-agent-schema-inspection-worker.js", async (importO
     [Symbol.asyncDispose]: async () => {},
   }),
 }));
-vi.mock("../server-reload-agent-databases.js", () => ({
+vi.mock("../server-reload-agent-databases.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../server-reload-agent-databases.js")>()),
   reviveAgentDatabasesAfterConfigCommit: mocks.revive,
 }));
 vi.mock("../../config/config.js", async (importOriginal) => ({
