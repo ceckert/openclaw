@@ -92,7 +92,7 @@ describe("chat header channel participant names", () => {
   it("hydrates the header after history arrives without changing participant identity or stored metadata", async () => {
     const mounted = mountParticipants();
     await mounted.renderHeader();
-    expect(mounted.labelText()).toBe(observation.id);
+    expect(mounted.labelText()).toBe("Person");
     mounted.state.chatMessages = [senderMessage()];
     await mounted.renderHeader();
     expect(mounted.labelText()).toBe("Ada");
@@ -100,7 +100,7 @@ describe("chat header channel participant names", () => {
     expect(mounted.container.querySelector(".chat-pane__participants a")).toBeNull();
     mounted.state.chatMessages = [];
     await mounted.renderHeader();
-    expect(mounted.labelText()).toBe(observation.id);
+    expect(mounted.labelText()).toBe("Person");
   });
 
   it.each([
