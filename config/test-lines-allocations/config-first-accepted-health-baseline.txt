@@ -1,2 +1,0 @@
-# First accepted config baseline, inherited truncation refusal, and rollback to baseline absence.
-79
