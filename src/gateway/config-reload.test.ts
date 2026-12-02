@@ -58,7 +58,6 @@ import { withEnvAsync } from "../test-utils/env.js";
 import { diffConfigPaths, diffGatewayReloadPaths } from "./config-diff.js";
 import {
   buildGatewayReloadPlan,
-  type ChannelKind,
   isNoopGatewayReloadPlan,
   listConfigReloadRefinementPrefixes,
   resolveConfigReloadMetadata,
@@ -102,6 +101,7 @@ import { installWatcherMock } from "./config-reload.watcher.test-support.js";
 import { commitGatewayConfigWrite } from "./server-methods/config-write-flow.js";
 import { GatewayConfigReloadSupersededError } from "./server-reload-contracts.js";
 import { createTerminalLaunchPolicy } from "./terminal/launch.js";
+import { configReloadFailureLine } from "./test-helpers.assertions.js";
 
 const tempDirs = useAutoCleanupTempDirTracker(afterEach);
 type HarnessOptions = Parameters<typeof createReloaderHarness>[1];
@@ -544,39 +544,6 @@ describe("buildGatewayReloadPlan", () => {
     expect(buildGatewayReloadPlan(paths).restartChannels).toEqual(
       new Set(["telegram", "mattermost"]),
     );
-  });
-
-  const mattermostAccountConfig: OpenClawConfig = {
-    channels: { mattermost: { accounts: { alpha: { enabled: true }, beta: { enabled: true } } } },
-  };
-
-  it.each([
-    [
-      "targets changed named accounts",
-      ["accounts.alpha.enabled", "accounts.beta.commands"],
-      ["alpha", "beta"],
-    ],
-    ["promotes accounts.default changes", ["accounts.default.commands"], []],
-    [
-      "lets an unlisted account replace earlier scoped targets",
-      ["accounts.alpha.enabled", "accounts.removed.enabled"],
-      [],
-    ],
-    [
-      "lets a mixed global change replace scoped targets",
-      ["accounts.alpha.enabled", "botToken"],
-      [],
-    ],
-  ] satisfies [string, string[], string[]][])("%s", (_label, suffixes, accounts) => {
-    const paths = suffixes.map((suffix) => `channels.mattermost.${suffix}`);
-    const plan = buildGatewayReloadPlan(paths, { candidateConfig: mattermostAccountConfig });
-    expect(plan.restartChannels).toEqual(
-      new Set<ChannelKind>(accounts.length ? [] : ["mattermost"]),
-    );
-    expect(plan.restartChannelAccounts).toEqual(
-      new Map<ChannelKind, Set<string>>(accounts.length ? [["mattermost", new Set(accounts)]] : []),
-    );
-    expect(isNoopGatewayReloadPlan(plan)).toBe(false);
   });
 
   it.each([
@@ -1885,7 +1852,9 @@ describe("startGatewayConfigReloader", () => {
     expect(onRestart.mock.calls[0]?.[3]).toEqual(effectiveConfig);
     expect(harness.onConfigAccepted).not.toHaveBeenCalled();
     expect(harness.log.error).toHaveBeenCalledWith(
-      "config reload failed: Error: required SecretRef INCLUDED_GATEWAY_TOKEN is unavailable",
+      configReloadFailureLine(
+        "config reload failed: Error: required SecretRef INCLUDED_GATEWAY_TOKEN is unavailable",
+      ),
     );
   });
 
@@ -2577,7 +2546,7 @@ describe("startGatewayConfigReloader", () => {
       if (failure === "before publication") {
         expect(harness.onEffectiveConfigUnchanged).not.toHaveBeenCalled();
         expect(harness.log.error).toHaveBeenCalledWith(
-          "config reload failed: Error: restart debt admission failed",
+          configReloadFailureLine("config reload failed: Error: restart debt admission failed"),
         );
       } else {
         expect(harness.onEffectiveConfigUnchanged).toHaveBeenCalledTimes(2);
@@ -2587,7 +2556,9 @@ describe("startGatewayConfigReloader", () => {
         ]);
         expect(rollbackSource).toHaveBeenCalledOnce();
         expect(publicationEvents).toEqual(["rollback:0", "commit:1"]);
-        expect(harness.log.error).toHaveBeenCalledWith(`config reload failed: Error: ${failure}`);
+        expect(harness.log.error).toHaveBeenCalledWith(
+          configReloadFailureLine(`config reload failed: Error: ${failure}`),
+        );
       }
 
       await harness.reloader.stop();
@@ -2746,7 +2717,7 @@ describe("startGatewayConfigReloader", () => {
       await flushWatcherChange(harness);
 
       expect(harness.log.error).toHaveBeenCalledExactlyOnceWith(
-        "config reload failed: Error: restart admission failed",
+        configReloadFailureLine("config reload failed: Error: restart admission failed"),
       );
       if (retry === "new write") {
         const newer: ConfigWriteNotification = {

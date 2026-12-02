@@ -27,6 +27,7 @@ import {
   prepareConfigReloadTest,
   waitForReloadState,
 } from "./config-reload.test-support.js";
+import { configReloadFailureLine } from "./test-helpers.assertions.js";
 
 beforeEach((context) => {
   prepareConfigReloadTest(context);
@@ -109,6 +110,33 @@ it("keeps config observation and application free of main-thread lease reads", a
   expect(harness.onHotReload).toHaveBeenCalledOnce();
   expect(harness.onConfigAccepted).toHaveBeenCalledOnce();
   reads.restore();
+});
+
+it("keeps restart preparation free of main-thread lease reads", async () => {
+  const { requireNodeSqlite } = await import("../infra/node-sqlite.js");
+  const reads = observeSqliteReadSql(requireNodeSqlite().StatementSync.prototype);
+  const checkpoints: number[] = [];
+  const snapshot = makeZeroDebounceHookWrite("restart-preparation-lease").snapshot;
+  const harness = createReloaderHarness(async () => snapshot);
+  try {
+    await harness.reloader.ready;
+    harness.watcher.emit("change");
+    await flushReload(harness.reloader);
+    const ownership = harness.onConfigAccepted.mock.calls.at(-1)?.[1];
+    if (!ownership) {
+      throw new Error("Reload did not publish restart ownership");
+    }
+    await ownership.withRestartPreparation(async (current) => {
+      reads.queries.length = 0;
+      current.assertInvokerOwned?.();
+      await current.checkpoint();
+      checkpoints.push(reads.queries.filter((sql) => /from "state_leases"/i.test(sql)).length);
+    });
+    expect(checkpoints).toEqual([0]);
+    expect(harness.log.error).not.toHaveBeenCalled();
+  } finally {
+    reads.restore();
+  }
 });
 
 it("rejects a lease that expires during observation before applying the config", async () => {
@@ -385,7 +413,9 @@ it.each([
   await flushReload(harness.reloader, 10_000);
   expect(acquire).toHaveBeenCalledTimes(1);
   expect(harness.onHotReload).toHaveBeenCalledTimes(entered ? 1 : 0);
-  expect(harness.log.error).toHaveBeenCalledWith(`config reload failed: ${String(error)}`);
+  expect(harness.log.error).toHaveBeenCalledWith(
+    configReloadFailureLine(`config reload failed: ${String(error)}`),
+  );
   expect(settled).toHaveBeenCalledExactlyOnceWith(entered ? "applied" : "failed");
 });
 

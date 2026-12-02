@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { extractErrorCode } from "@openclaw/normalization-core/error-coercion";
+import { migrateLegacyCronMigrationCustody } from "../cron/store/migration-legacy.js";
 import {
   prepareClientCredentialMigration,
   prepareClientCredentialMigrationCustody,
@@ -80,7 +81,10 @@ import {
 } from "./openclaw-state-db-schema-repair.js";
 import { ensureOpenClawStateRuntimeSchema } from "./openclaw-state-db-schema-runtime.js";
 import { migrateSingletonStateFoldInV12 } from "./openclaw-state-db-schema-v12-foldin.js";
-import { migratePredicateColumnsV21 } from "./openclaw-state-db-schema-v21-columns.js";
+import {
+  migratePredicateColumnsV21,
+  repairRetainedCronPredicateColumnsV21,
+} from "./openclaw-state-db-schema-v21-columns.js";
 import { readStateSchemaContentVersion } from "./openclaw-state-db-schema-version.js";
 import * as sessionWatchMigration from "./openclaw-state-db-session-watch-migration.js";
 import { isUninitializedNativeStartupDatabase } from "./openclaw-state-db-startup-checkpoint.js";
@@ -493,6 +497,14 @@ function* repairOpenedStateSchemaSteps(
         if (preAuditSchema) {
           assertOpenClawStateDatabaseOwner(db, { pathname });
         }
+        applied.push(
+          ...repairRetainedCronPredicateColumnsV21(
+            db,
+            previousVersion,
+            pathname,
+            openClawStateMigrationAssertions.get(previousVersion),
+          ),
+        );
         prepareClientCredentialMigration(db, {
           path: pathname,
           env,
@@ -506,10 +518,10 @@ function* repairOpenedStateSchemaSteps(
         applied.push(...migrateHistoricalStateImports(db, previousVersion, "doctor"));
         if (previousVersion !== OPENCLAW_STATE_SCHEMA_VERSION) {
           openClawStateMigrationAssertions.get(previousVersion)?.(db, { pathname });
-          const boundedChanges = migrateBoundedStateSchema(db, previousVersion, {
-            env,
-            legacyCronDefaultStoreKey,
-          });
+          const boundedChanges =
+            tableExists(db, "cron_migrations") || tableExists(db, "cron_agent_migration_fences")
+              ? undefined
+              : migrateBoundedStateSchema(db, previousVersion, { env, legacyCronDefaultStoreKey });
           if (boundedChanges) {
             applied.push(...boundedChanges);
             markCurrentStateSchemaVersion(db);
@@ -601,6 +613,9 @@ function* repairOpenedStateSchemaSteps(
           })) {
             rebuiltIndexNames.add(name);
           }
+        }
+        if (migrateLegacyCronMigrationCustody(db, pathname)) {
+          applied.push("Preserved retained cron custody in native plugin state");
         }
         markCurrentStateSchemaVersion(db, {
           createMetadataIfMissing: previousVersion < OPENCLAW_STATE_SCHEMA_VERSION,

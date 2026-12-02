@@ -34,6 +34,7 @@ export type AgentSchemaInspectionInput = {
   supportedVersion: number;
   verifyCurrentSchemaShape?: boolean;
   inspectOwnership?: boolean;
+  expectedPostgresIdentity?: { storeId: string; namespace: string };
   requireStartupMigrationReadiness?: boolean;
   allowClosedWal?: boolean;
   /** Only a failed closed-WAL read falls back to the private snapshot; other reads keep their failure. */

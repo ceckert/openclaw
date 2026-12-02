@@ -37,7 +37,7 @@ export async function buildMattermostEventPlan(
   const kind = resolveMattermostTrustedChatKind({ channelType });
   const teamId = params.teamId ?? channelInfo?.team_id ?? undefined;
   const channelName = params.channelName ?? channelInfo?.name ?? "";
-  const channelDisplay = params.channelDisplay ?? channelInfo?.display_name ?? channelName;
+  const channelDisplay = params.channelDisplay || channelInfo?.display_name || channelName;
   const roomLabel = channelName ? `#${channelName}` : channelDisplay || `#${params.channelId}`;
   const route = monitor.core.channel.routing.resolveAgentRoute({
     cfg: monitor.cfg,
@@ -54,6 +54,7 @@ export async function buildMattermostEventPlan(
     kind,
     postId: params.postId,
     replyToMode: resolveMattermostReplyToMode(monitor.account, kind),
+    threadSessionScope: monitor.account.config.threadSessionScope,
     threadRootId: params.threadRootId,
   });
   const to = kind === "direct" ? `user:${params.senderId}` : `channel:${params.channelId}`;
@@ -88,7 +89,6 @@ export async function buildMattermostEventPlan(
         ChatType: kind,
         ConversationRouteContextObserved: true,
         ConversationRoutePeerId: kind === "direct" ? params.senderId : params.channelId,
-        GroupChannel: channelName ? `#${channelName}` : undefined,
         GroupSpace: teamId,
         SenderId: params.senderId,
         Provider: "mattermost" as const,

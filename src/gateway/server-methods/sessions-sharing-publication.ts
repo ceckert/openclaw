@@ -1,0 +1,37 @@
+import type {
+  SessionSharingEvent,
+  SessionSharingEvidenceEvent,
+} from "../../../packages/gateway-protocol/src/index.js";
+import { bumpGatewayAccessRevision } from "../gateway-access-revision.js";
+import { emitSessionsChanged } from "./session-change-event.js";
+import type { SharingActorFacts } from "./sessions-sharing-identities.js";
+import type { GatewayRequestContext } from "./types.js";
+
+export function publishSharingChange(params: {
+  context: GatewayRequestContext;
+  actor: SharingActorFacts;
+  event: Omit<SessionSharingEvidenceEvent, "actorState">;
+}): void {
+  bumpGatewayAccessRevision();
+  const eventOptions = {
+    sessionKeys: [params.event.sessionKey],
+  };
+  if (params.actor.state === "present") {
+    const event: SessionSharingEvent = { ...params.event, actor: params.actor.actor };
+    params.context.broadcast("session.sharing", event, eventOptions);
+  } else {
+    const event: SessionSharingEvidenceEvent = {
+      ...params.event,
+      ...(params.actor.state === "unknown" ? { actorState: "unknown" } : {}),
+    };
+    params.context.broadcast("session.sharing.evidence", event, eventOptions);
+  }
+  emitSessionsChanged(params.context, {
+    reason: "sharing",
+    sessionKey: params.event.sessionKey,
+    agentId: params.event.agentId,
+  });
+  // Draft recipients cannot receive the scoped row, but still need a redacted
+  // catalog invalidation so their next canonical list drops a newly hidden session.
+  emitSessionsChanged(params.context, { reason: "sharing" });
+}
