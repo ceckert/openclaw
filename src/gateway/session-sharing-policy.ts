@@ -35,6 +35,7 @@ import {
 import type { GatewayClient, SessionMutationAuthorization } from "./server-methods/types.js";
 import { isSessionCreatorProfile, prepareSessionCreatorProfile } from "./session-creator.js";
 import { resolveSessionMemberAccess } from "./session-member-access.js";
+import { isChannelSessionMember } from "./session-sharing-channel-member.js";
 import {
   captureSessionSharingMemoryFacts,
   readSessionSharingMemoryFacts,
@@ -58,6 +59,7 @@ import {
 import { findCanonicalStoreMatch } from "./session-utils-store-selection.js";
 import type { GatewaySessionStoreTargetWithStore } from "./session-utils-store.types.js";
 
+export { isChannelSessionMember } from "./session-sharing-channel-member.js";
 export type {
   PreparedSessionMutationFacts,
   SessionSharingTarget,
@@ -330,25 +332,6 @@ export function isSessionSharingOwnerEquivalent(
     authority.profileId === actor.profileId &&
     operatorScopeSatisfied("operator.read", authority.scopes) &&
     operatorScopeSatisfied("operator.read", client?.connect?.scopes ?? [])
-  );
-}
-
-export function isChannelSessionMember(params: {
-  target: {
-    canonicalKey: string;
-    entry: Pick<SessionEntry, "createdVia" | "visibility" | "incognito">;
-  };
-  identityId: string | undefined;
-  isMember?: boolean;
-}): boolean {
-  const { target, identityId } = params;
-  return Boolean(
-    identityId &&
-    target.entry.createdVia === "channel" &&
-    target.entry.incognito !== true &&
-    !isIncognitoSessionKey(target.canonicalKey) &&
-    resolveSessionVisibility(target.entry) !== "draft" &&
-    params.isMember === true,
   );
 }
 
