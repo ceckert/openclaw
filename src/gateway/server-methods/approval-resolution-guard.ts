@@ -1,10 +1,14 @@
 import type { ApprovalChannelReviewer } from "../../../packages/gateway-protocol/src/index.js";
-import type { ExecApprovalRequestPayload } from "../../infra/exec-approvals.js";
+import type {
+  ExecApprovalDecision,
+  ExecApprovalRequestPayload,
+} from "../../infra/exec-approvals.js";
 import type { PluginApprovalRequestPayload } from "../../infra/plugin-approvals.js";
 import type { prepareApprovalChannelCustody } from "../approval-channel-custody.js";
 import type { ExecApprovalManager } from "../exec-approval-manager.js";
 import { canResolveOperatorApproval } from "../operator-approval-authorization.js";
 import type { OperatorApprovalStoreGuard } from "../operator-approval-store.types.js";
+import { preparePluginApprovalReviewerResolution } from "../plugin-approval-reviewer.js";
 import {
   isApprovalRecordVisibleToClient,
   type ApprovalRecordLookupResult,
@@ -53,4 +57,31 @@ export function createApprovalResolutionGuard<
       }
     },
   };
+}
+
+export async function prepareApprovalResolutionGuards<
+  TPayload extends ExecApprovalRequestPayload | PluginApprovalRequestPayload,
+>(
+  params: {
+    authority: ApprovalRequestAuthority;
+    manager: ExecApprovalManager<TPayload>;
+    client: GatewayClient | null;
+    decision: ExecApprovalDecision;
+    context: Pick<GatewayRequestContext, "getRuntimeConfig" | "logGateway">;
+    reviewer?: ApprovalChannelReviewer;
+  },
+  resolved: Extract<ApprovalRecordLookupResult<TPayload>, { ok: true }>,
+  sessionAccess: Awaited<ReturnType<typeof prepareApprovalSessionAccess>>,
+  custody: ReturnType<typeof prepareApprovalChannelCustody>,
+): Promise<{ guard: OperatorApprovalStoreGuard; assertReviewerCurrent: () => void } | null> {
+  const guard = createApprovalResolutionGuard(params, resolved, sessionAccess, custody);
+  const assertReviewerCurrent = resolved.snapshot.reviewerGuardRequired
+    ? await preparePluginApprovalReviewerResolution({
+        ...params,
+        record: resolved.snapshot,
+        assertNativeAuthority: guard.assertCurrent,
+        logGateway: params.context.logGateway,
+      })
+    : () => {};
+  return assertReviewerCurrent ? { guard, assertReviewerCurrent } : null;
 }
