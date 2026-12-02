@@ -125,7 +125,7 @@ export function registerSteeringReceiptCases({
         expect(state.runEmbeddedAgentMock).not.toHaveBeenCalled();
       } finally {
         active.complete();
-        clearSessionQueues(["main"]);
+        clearSessionQueues(["main"], "reset");
       }
     },
   );
