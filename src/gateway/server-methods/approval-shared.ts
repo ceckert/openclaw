@@ -23,10 +23,7 @@ import {
 } from "../exec-approval-participation.js";
 import type { OperatorApprovalTerminalReason } from "../operator-approval-store.js";
 import type { OperatorApprovalStoreGuard } from "../operator-approval-store.types.js";
-import {
-  isPluginApprovalReviewerError,
-  preparePluginApprovalReviewerResolution,
-} from "../plugin-approval-reviewer.js";
+import { isPluginApprovalReviewerError } from "../plugin-approval-reviewer.js";
 import {
   type ApprovalRecordLookupResult,
   isApprovalRecordVisibleToClient,
@@ -38,7 +35,7 @@ import {
   respondUnknownOrExpiredApproval,
 } from "./approval-record-lookup.js";
 import { approvalReviewer, type ApprovalRequestAuthority } from "./approval-request-authority.js";
-import { createApprovalResolutionGuard } from "./approval-resolution-guard.js";
+import { prepareApprovalResolutionGuards } from "./approval-resolution-guard.js";
 import type { GatewayClient, GatewayRequestContext, RespondFn } from "./types.js";
 import { assertValidParams, type Validator } from "./validation.js";
 
@@ -642,19 +639,17 @@ export async function handleApprovalResolve<
     params.client?.connect?.client?.displayName ?? params.client?.connect?.client?.id ?? null;
   const resolver = custody ? ({ kind: "channel", id: custody.resolverId } as const) : undefined;
   const operatorReview = approvalReviewer(params.client, Boolean(custody));
-  const guard = createApprovalResolutionGuard(params, resolved, retainedSessionAccess, custody);
-  const assertReviewerCurrent = resolved.snapshot.reviewerGuardRequired
-    ? await preparePluginApprovalReviewerResolution({
-        ...params,
-        record: resolved.snapshot,
-        assertNativeAuthority: guard.assertCurrent,
-        logGateway: params.context.logGateway,
-      })
-    : () => {};
-  if (!assertReviewerCurrent) {
+  const guards = await prepareApprovalResolutionGuards(
+    params,
+    resolved,
+    retainedSessionAccess,
+    custody,
+  );
+  if (!guards) {
     respondUnknownOrExpiredApproval(params.respond);
     return;
   }
+  const { guard, assertReviewerCurrent } = guards;
   let ok: boolean;
   try {
     ok = params.resolveRecord
