@@ -70,6 +70,11 @@ export type PreparedAgentRemoval = {
   existing: boolean;
 };
 
+export type AcquiredAgentRemoval = PreparedAgentRemoval & {
+  config: OpenClawConfig;
+  rolledBack?: boolean;
+};
+
 async function closeOrphanedPostgresAnchor(
   cfg: OpenClawConfig,
   agentId: string,
@@ -128,12 +133,12 @@ async function closeOrphanedPostgresAnchor(
   await closeAgentDatabaseReaders([databasePath]);
 }
 
-export async function withPreparedAgentRemoval<T>(
+export async function withAcquiredAgentRemoval<T>(
   agentId: string,
   requestedDeleteFiles: boolean,
   context: GatewayRequestContext,
   options: AgentRemovalOptions,
-  run: (prepared: PreparedAgentRemoval) => Promise<T>,
+  run: (acquired: AcquiredAgentRemoval) => Promise<T>,
 ): Promise<T | undefined> {
   const { recoveryOperationId } = options;
   let releaseIngress: (() => void) | undefined;
@@ -221,67 +226,92 @@ export async function withPreparedAgentRemoval<T>(
       if (!prepared) {
         return undefined;
       }
-      const { deletion, lockedJournal } = prepared;
-      const journal = deletion.entry;
-      if (journal.phase === "draining" || journal.phase === "detach-draining") {
-        await drainAgentDeletionRuns(
-          agentId,
-          prepared.config,
-          context,
-          deletion.assertCurrentFinal,
-        );
-      }
-      const { closeActiveMemorySearchManagerCore } =
-        await import("../../plugins/memory-runtime.js");
-      await deletion.assertCurrentAsync();
-      await closeActiveMemorySearchManagerCore({ cfg: prepared.config, agentId });
-      await deletion.assertCurrentAsync();
-      if (journal.phase === "draining" || journal.phase === "detach-draining") {
-        await drainAgentDeleteDatabaseWork(deletion);
-        try {
-          await deletion.retire();
-        } catch (error) {
-          if (error instanceof AgentDeletionPendingError && journal.phase === "detach-draining") {
-            try {
-              await withConfigMutationExclusive(async (lockedConfig) => {
-                await deletion.assertCurrentAsync();
-                const current = await deletion.runWithWorker((scope) =>
-                  scope.execute({ type: "agentDeletion.read", input: { agentId } }),
-                );
-                if (
-                  current?.operationId === journal.operationId &&
-                  current.phase === "detach-draining" &&
-                  !current.cleanupCompleted &&
-                  !current.deleteFiles &&
-                  current.cleanupPaths.every((cleanupPath) => !cleanupPath.done) &&
-                  isConfiguredAgent(lockedConfig, agentId) &&
-                  path.resolve(resolveAgentDir(lockedConfig, agentId)) ===
-                    path.resolve(current.agentDir) &&
-                  path.resolve(resolveAgentWorkspaceDir(lockedConfig, agentId)) ===
-                    path.resolve(current.workspaceDir)
-                ) {
-                  // Replay retained terminal writes before reopening the original agent.
-                  await deletion.rollback();
-                }
-              });
-            } catch (rollbackError) {
-              throw new AgentDeletionAuthorityRollbackError(
-                [error, rollbackError],
-                `Agent ${agentId} outbound delivery refusal could not release its detach fence.`,
-              );
-            }
-          }
-          throw error;
-        }
-      } else if (journal.phase === "detach-retiring") {
-        // A resumed old journal must also prove custody before removing the roster.
-        await deletion.retire();
-      }
-      return await run({ deletion, existing: lockedJournal !== undefined });
+      return await run({
+        deletion: prepared.deletion,
+        existing: prepared.lockedJournal !== undefined,
+        config: prepared.config,
+      });
     });
   } finally {
     releaseIngress?.();
   }
+}
+
+export async function drainAndRetireAgentRemoval(
+  acquired: AcquiredAgentRemoval,
+  context: GatewayRequestContext,
+): Promise<void> {
+  const { deletion, config } = acquired;
+  const journal = deletion.entry;
+  const { agentId } = journal;
+  if (journal.phase === "draining" || journal.phase === "detach-draining") {
+    await drainAgentDeletionRuns(agentId, config, context, deletion.assertCurrentFinal);
+  }
+  const { closeActiveMemorySearchManagerCore } = await import("../../plugins/memory-runtime.js");
+  await deletion.assertCurrentAsync();
+  await closeActiveMemorySearchManagerCore({ cfg: config, agentId });
+  await deletion.assertCurrentAsync();
+  if (journal.phase === "draining" || journal.phase === "detach-draining") {
+    await drainAgentDeleteDatabaseWork(deletion);
+    try {
+      await deletion.retire();
+    } catch (error) {
+      if (error instanceof AgentDeletionPendingError && journal.phase === "detach-draining") {
+        try {
+          await withConfigMutationExclusive(async (lockedConfig) => {
+            await deletion.assertCurrentAsync();
+            const current = await deletion.runWithWorker((scope) =>
+              scope.execute({ type: "agentDeletion.read", input: { agentId } }),
+            );
+            if (
+              current?.operationId === journal.operationId &&
+              current.phase === "detach-draining" &&
+              !current.cleanupCompleted &&
+              !current.deleteFiles &&
+              current.cleanupPaths.every((cleanupPath) => !cleanupPath.done) &&
+              isConfiguredAgent(lockedConfig, agentId) &&
+              path.resolve(resolveAgentDir(lockedConfig, agentId)) ===
+                path.resolve(current.agentDir) &&
+              path.resolve(resolveAgentWorkspaceDir(lockedConfig, agentId)) ===
+                path.resolve(current.workspaceDir)
+            ) {
+              // Replay retained terminal writes before reopening the original agent.
+              await deletion.rollback();
+              acquired.rolledBack = true;
+            }
+          });
+        } catch (rollbackError) {
+          throw new AgentDeletionAuthorityRollbackError(
+            [error, rollbackError],
+            `Agent ${agentId} outbound delivery refusal could not release its detach fence.`,
+          );
+        }
+      }
+      throw error;
+    }
+  } else if (journal.phase === "detach-retiring") {
+    // A resumed old journal must also prove custody before removing the roster.
+    await deletion.retire();
+  }
+}
+
+export async function withPreparedAgentRemoval<T>(
+  agentId: string,
+  requestedDeleteFiles: boolean,
+  context: GatewayRequestContext,
+  options: AgentRemovalOptions,
+  run: (prepared: PreparedAgentRemoval) => Promise<T>,
+): Promise<T | undefined> {
+  return await withAcquiredAgentRemoval(
+    agentId,
+    requestedDeleteFiles,
+    context,
+    options,
+    async (acquired) => {
+      await drainAndRetireAgentRemoval(acquired, context);
+      return await run({ deletion: acquired.deletion, existing: acquired.existing });
+    },
+  );
 }
 
 export async function prepareAgentRemovalDatabasePlan(

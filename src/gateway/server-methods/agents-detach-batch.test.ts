@@ -1,7 +1,9 @@
 import { expect, it, vi } from "vitest";
+import * as agentDeleteDatabases from "../../agents/agent-delete-databases.js";
 import { captureRuntimeConfigAsyncReader, getRuntimeConfig } from "../../config/config.js";
 import { registerRuntimeConfigWriteListener } from "../../config/runtime-snapshot.js";
 import { loadUnfinishedDeliveries } from "../../infra/outbound/delivery-queue-storage.js";
+import { createDeferredCore } from "../../shared/deferred.js";
 import {
   beginAgentDeletionJournal,
   readAgentDeletionJournal,
@@ -96,6 +98,57 @@ it("rolls back fresh batch fences when a later agent has pending destructive cle
       ]);
     } finally {
       unsubscribe();
+      await stop();
+    }
+  });
+});
+
+it("runs per-agent teardown concurrently across a detached batch", async () => {
+  await withOpenClawTestState({ label: "agent-detach-batch-concurrent" }, async (state) => {
+    await state.writeConfig({
+      agents: {
+        ownership: "explicit",
+        entries: { keeper: {}, traveler: {}, worker: {} },
+      },
+    });
+    await captureRuntimeConfigAsyncReader()();
+    await loadUnfinishedDeliveries(state.stateDir);
+    const { context, stop } = createDeletionCron(state);
+    const originalRetire = agentDeleteDatabases.retireAgentDeleteRuntime;
+    let active = 0;
+    let maxActive = 0;
+    const bothEntered = createDeferredCore();
+    const release = createDeferredCore();
+    const retireSpy = vi
+      .spyOn(agentDeleteDatabases, "retireAgentDeleteRuntime")
+      .mockImplementation(async (deletion, agentDirs) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        if (maxActive === 2) {
+          bothEntered.resolve();
+        }
+        await release.promise;
+        try {
+          return await originalRetire(deletion, agentDirs);
+        } finally {
+          active -= 1;
+        }
+      });
+    try {
+      const pending = detachGatewayAgents(["traveler", "worker"], context);
+      await bothEntered.promise;
+      expect(maxActive).toBe(2);
+      release.resolve();
+      await expect(pending).resolves.toMatchObject({
+        configWritten: true,
+        results: [
+          { ok: true, agentId: "traveler" },
+          { ok: true, agentId: "worker" },
+        ],
+      });
+    } finally {
+      release.resolve();
+      retireSpy.mockRestore();
       await stop();
     }
   });

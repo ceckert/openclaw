@@ -1,4 +1,5 @@
 import path from "node:path";
+import pMap from "p-map";
 import type { AgentsDeleteResult } from "../../../packages/gateway-protocol/src/schema/agents-models-skills.js";
 import {
   finishAgentDeleteDatabases,
@@ -8,13 +9,13 @@ import { normalizeAgentDirRegistryPath } from "../../agents/agent-dir-registry.j
 import {
   AgentDeletionAuthorityRollbackError,
   AgentDeletionCommitUncertainError,
-  type AgentDeletionOperation,
 } from "../../agents/agent-lifecycle-registry.js";
 import {
   listAgentIds,
   resolveAgentDir,
   resolveAgentWorkspaceDir,
 } from "../../agents/agent-scope.js";
+import { prepareSharedAuthStoreOwnership } from "../../agents/auth-profiles/path-resolve.async.js";
 import {
   readConfigFileSnapshotForWrite,
   withConfigMutationExclusive,
@@ -27,11 +28,14 @@ import {
   isConfiguredAgent,
 } from "./agents-config-mutations.js";
 import {
+  drainAndRetireAgentRemoval,
   prepareAgentRemovalDatabasePlan,
-  withPreparedAgentRemoval,
-  type PreparedAgentRemoval,
+  withAcquiredAgentRemoval,
+  type AcquiredAgentRemoval,
 } from "./agents-removal-prepare.js";
 import type { GatewayRequestContext } from "./types.js";
+
+const DETACH_BATCH_CONCURRENCY = 4;
 
 export async function detachGatewayAgents(
   agentIds: readonly string[],
@@ -39,13 +43,29 @@ export async function detachGatewayAgents(
   writeOptions?: ConfigWriteOptions,
 ): Promise<{ results: AgentsDeleteResult[]; configWritten: boolean }> {
   const ordered = [...new Set(agentIds)].toSorted();
-  const prepared: PreparedAgentRemoval[] = [];
+  const prepared: AcquiredAgentRemoval[] = [];
   const results = new Map<string, AgentsDeleteResult>();
   let rosterMayBeCommitted = false;
 
   async function commit() {
     if (prepared.length === 0) {
       return;
+    }
+    const drainOutcomes = await pMap(
+      prepared,
+      async (agent) => {
+        try {
+          await drainAndRetireAgentRemoval(agent, context);
+          return { ok: true as const };
+        } catch (error) {
+          return { ok: false as const, error };
+        }
+      },
+      { concurrency: DETACH_BATCH_CONCURRENCY },
+    );
+    const failedDrain = drainOutcomes.find((outcome) => !outcome.ok);
+    if (failedDrain && !failedDrain.ok) {
+      throw failedDrain.error;
     }
     await withConfigMutationExclusive(async (lockedConfig) => {
       const deleting = new Set(prepared.map(({ deletion }) => deletion.entry.agentId));
@@ -54,14 +74,15 @@ export async function detachGatewayAgents(
           "Detaching these agents would remove the entire roster.",
         );
       }
-      const plans: Array<{
-        deletion: AgentDeletionOperation;
-        plan: Awaited<ReturnType<typeof prepareAgentRemovalDatabasePlan>>;
-      }> = [];
-      for (const { deletion } of prepared) {
-        const plan = await prepareAgentRemovalDatabasePlan(lockedConfig, deletion);
-        plans.push({ deletion, plan });
-      }
+      await prepareSharedAuthStoreOwnership();
+      const plans = await pMap(
+        prepared,
+        async ({ deletion }) => ({
+          deletion,
+          plan: await prepareAgentRemovalDatabasePlan(lockedConfig, deletion),
+        }),
+        { concurrency: DETACH_BATCH_CONCURRENCY },
+      );
       const removals = plans.map(({ deletion }) => ({
         agentId: deletion.entry.agentId,
         allowMissing: !isConfiguredAgent(lockedConfig, deletion.entry.agentId),
@@ -72,9 +93,7 @@ export async function detachGatewayAgents(
         }
       };
       const assertCurrentAsync = async () => {
-        for (const { deletion } of plans) {
-          await deletion.assertCurrentAsync();
-        }
+        await Promise.all(plans.map(({ deletion }) => deletion.assertCurrentAsync()));
       };
       async function removeApprovals(
         index: number,
@@ -115,24 +134,28 @@ export async function detachGatewayAgents(
       const { result } = await removeApprovals(0);
       const { closeDeletedAgentDatabases } =
         await import("../../state/openclaw-agent-db-readers.js");
-      for (const { deletion, plan } of plans) {
-        const { agentDir, agentId } = deletion.entry;
-        await retireAgentDeleteRuntime(deletion, plan.agentDirs);
-        await closeDeletedAgentDatabases(agentId, plan.readerPaths, deletion);
-        await finishAgentDeleteDatabases({
-          deletion,
-          agentDir: normalizeAgentDirRegistryPath(agentDir),
-          deleteFiles: false,
-          complete: true,
-        });
-        results.set(agentId, {
-          ok: true,
-          agentId,
-          removedBindings: result?.get(agentId)?.removedBindings ?? 0,
-          removed: [],
-          failed: [],
-        });
-      }
+      await pMap(
+        plans,
+        async ({ deletion, plan }) => {
+          const { agentDir, agentId } = deletion.entry;
+          await retireAgentDeleteRuntime(deletion, plan.agentDirs);
+          await closeDeletedAgentDatabases(agentId, plan.readerPaths, deletion);
+          await finishAgentDeleteDatabases({
+            deletion,
+            agentDir: normalizeAgentDirRegistryPath(agentDir),
+            deleteFiles: false,
+            complete: true,
+          });
+          results.set(agentId, {
+            ok: true,
+            agentId,
+            removedBindings: result?.get(agentId)?.removedBindings ?? 0,
+            removed: [],
+            failed: [],
+          });
+        },
+        { concurrency: DETACH_BATCH_CONCURRENCY },
+      );
     });
   }
 
@@ -143,7 +166,7 @@ export async function detachGatewayAgents(
     }
     let entered = false;
     try {
-      await withPreparedAgentRemoval(agentId, false, context, { detach: true }, async (agent) => {
+      await withAcquiredAgentRemoval(agentId, false, context, { detach: true }, async (agent) => {
         entered = true;
         prepared.push(agent);
         try {
@@ -151,6 +174,7 @@ export async function detachGatewayAgents(
         } catch (error) {
           if (
             !agent.existing &&
+            !agent.rolledBack &&
             !rosterMayBeCommitted &&
             !(error instanceof AgentDeletionAuthorityRollbackError)
           ) {
