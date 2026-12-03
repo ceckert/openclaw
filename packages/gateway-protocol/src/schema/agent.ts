@@ -408,6 +408,7 @@ export const AgentsRestoreManyParamsSchema = closedObject({
       name: NonEmptyString,
       workspace: NonEmptyString,
       model: Type.Optional(NonEmptyString),
+      entry: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
       storeId: NonEmptyString,
       schema: NonEmptyString,
     }),

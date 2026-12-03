@@ -2,8 +2,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { validateAgentsRestoreManyParams } from "../../../packages/gateway-protocol/src/index.js";
 import { getConfigWriteAfterCommit } from "../../config/runtime-write-application.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
+import { createDeferredCore } from "../../shared/deferred.js";
 import { resolveAgentCreationClaimAgentId } from "../../state/agent-creation-claim.js";
 import { OPENCLAW_AGENT_SCHEMA_VERSION } from "../../state/openclaw-agent-db-contract.js";
 import { resolveOpenClawStateSqlitePath } from "../../state/openclaw-state-db.paths.js";
@@ -257,5 +259,138 @@ describe("retained PostgreSQL roster", () => {
     expect(await restoreRetainedPostgresRoster(request)).toMatchObject({ published: false });
     expect(mocks.settle).toHaveBeenLastCalledWith(journal);
     expect(mocks.publish).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies optional full agent entry fields in one publish and replays cleanly", async () => {
+    const richRequest: Parameters<typeof restoreRetainedPostgresRoster>[0] = {
+      ...request,
+      agents: [
+        {
+          ...request.agents[0],
+          entry: {
+            identity: { name: "First Agent", emoji: "🐙" },
+            model: { primary: "anthropic/claude-sonnet-4-6", fallbacks: ["openai/gpt-5.4"] },
+            tools: { profile: "coding" },
+            sandbox: { mode: "off" },
+            subagents: { allowAgents: ["second"] },
+          },
+        },
+        {
+          ...request.agents[1],
+          model: "openai/gpt-5.4",
+          entry: {
+            tools: { deny: ["browser"] },
+          },
+        },
+      ],
+    };
+    expect(validateAgentsRestoreManyParams({ agents: richRequest.agents })).toBe(true);
+    expect(validateAgentsRestoreManyParams({ agents: request.agents })).toBe(true);
+
+    const first = await restoreRetainedPostgresRoster(richRequest);
+    expect(first.published).toBe(true);
+    expect(mocks.publish).toHaveBeenCalledTimes(1);
+    expect(mocks.config.agents?.entries?.first).toMatchObject({
+      name: "first",
+      workspace: request.agents[0].workspace,
+      identity: { name: "First Agent", emoji: "🐙" },
+      model: { primary: "anthropic/claude-sonnet-4-6", fallbacks: ["openai/gpt-5.4"] },
+      tools: { profile: "coding" },
+      sandbox: { mode: "off" },
+      subagents: { allowAgents: ["second"] },
+    });
+    expect(mocks.config.agents?.entries?.second).toMatchObject({
+      name: "second",
+      workspace: request.agents[1].workspace,
+      model: "openai/gpt-5.4",
+      tools: { deny: ["browser"] },
+      identity: { name: "second" },
+    });
+
+    const replay = await restoreRetainedPostgresRoster(richRequest);
+    expect(replay.published).toBe(false);
+    expect(mocks.publish).toHaveBeenCalledTimes(1);
+
+    await expect(
+      restoreRetainedPostgresRoster({
+        ...richRequest,
+        agents: [
+          {
+            ...richRequest.agents[0],
+            entry: { tools: { profile: "minimal" } },
+          },
+          richRequest.agents[1],
+        ],
+      }),
+    ).rejects.toThrow('Configured agent "first" conflicts with retained roster.');
+  });
+
+  it("rejects invalid or conflicting optional agent entry fields before inspection", async () => {
+    await expect(
+      restoreRetainedPostgresRoster({
+        ...request,
+        agents: [
+          {
+            ...request.agents[0],
+            entry: { unknownField: true },
+          },
+        ],
+      }),
+    ).rejects.toThrow('Retained agent "first" entry is invalid');
+    await expect(
+      restoreRetainedPostgresRoster({
+        ...request,
+        agents: [
+          {
+            ...request.agents[0],
+            entry: { workspace: "/tmp/other-workspace" },
+          },
+        ],
+      }),
+    ).rejects.toThrow('Retained agent "first" entry workspace conflicts with retained workspace.');
+    expect(mocks.inspect).not.toHaveBeenCalled();
+    expect(mocks.publish).not.toHaveBeenCalled();
+  });
+
+  it("inspects retained PostgreSQL stores concurrently with bounded concurrency", async () => {
+    const agentIds = ["a1", "a2", "a3", "a4", "a5", "a6"];
+    const batchAgents = agentIds.map((agentId) => {
+      const workspace = path.join(directory, "workspaces", agentId);
+      const agentDir = path.join(directory, "agents", agentId, "agent");
+      fs.mkdirSync(workspace, { recursive: true });
+      fs.mkdirSync(agentDir, { recursive: true });
+      fs.writeFileSync(path.join(agentDir, "openclaw-agent.sqlite"), "synthetic anchor");
+      return { agentId, name: agentId, workspace, storeId: agentId, schema: `store_${agentId}` };
+    });
+    let active = 0;
+    let maxActive = 0;
+    const fourthEntered = createDeferredCore();
+    const release = createDeferredCore();
+    mocks.inspect.mockImplementation(async ({ agentId }: { agentId: string }) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      if (maxActive === 4) {
+        fourthEntered.resolve();
+      }
+      await release.promise;
+      active -= 1;
+      return {
+        version: OPENCLAW_AGENT_SCHEMA_VERSION,
+        agentSchemaMeta: { role: "agent", agentId, schemaVersion: OPENCLAW_AGENT_SCHEMA_VERSION },
+      };
+    });
+
+    const pending = restoreRetainedPostgresRoster({
+      ...request,
+      agents: batchAgents,
+    });
+    await fourthEntered.promise;
+    expect(maxActive).toBe(4);
+    release.resolve();
+
+    const result = await pending;
+    expect(result.published).toBe(true);
+    expect(mocks.inspect).toHaveBeenCalledTimes(6);
+    expect(maxActive).toBe(4);
   });
 });

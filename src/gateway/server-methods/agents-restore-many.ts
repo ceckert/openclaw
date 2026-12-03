@@ -1,5 +1,7 @@
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import pMap from "p-map";
 import type { AgentsRestoreManyParams } from "../../../packages/gateway-protocol/src/index.js";
 import { settleAgentCreationTombstone } from "../../agents/agent-create-restoration.js";
 import { validateAgentIdInput } from "../../agents/agent-create.js";
@@ -17,7 +19,9 @@ import {
   copyRuntimeConfigWriteApplication,
 } from "../../config/runtime-write-application.js";
 import { resolveConfiguredAgentDatabaseTargets } from "../../config/sessions/targets.js";
+import type { AgentEntryConfig } from "../../config/types.agents.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
+import { AgentEntrySchema } from "../../config/zod-schema.agent-runtime.js";
 import { getDatabaseEngineInput } from "../../infra/database-engine/context.js";
 import { sameFileMutationFingerprint } from "../../infra/file-descriptor.js";
 import { resolveSqliteDatabaseFilePaths } from "../../infra/sqlite-files.js";
@@ -32,7 +36,74 @@ import { createAgentSchemaInspectionWorker } from "../../state/openclaw-agent-sc
 import { reviveAgentDatabasesAfterConfigCommit } from "../server-reload-agent-databases.js";
 import { AgentRosterRestoreError, publishRetainedAgentRoster } from "./agents-config-mutations.js";
 
+const RESTORE_INSPECTION_CONCURRENCY = 4;
+
 type RestoreAgent = AgentsRestoreManyParams["agents"][number];
+
+function validateRetainedAgentEntry(
+  config: OpenClawConfig,
+  params: {
+    agentId: string;
+    name: string;
+    workspace: string;
+    model: string | undefined;
+    entry: Record<string, unknown> | undefined;
+  },
+): AgentEntryConfig | undefined {
+  const { agentId, name, workspace, model, entry } = params;
+  if (entry === undefined) {
+    return undefined;
+  }
+  if (entry.id !== undefined && entry.id !== agentId) {
+    throw new AgentRosterRestoreError(
+      `Retained agent "${agentId}" entry id conflicts with agentId.`,
+    );
+  }
+  const parsed = AgentEntrySchema.safeParse({ ...entry, id: agentId });
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const location = issue?.path?.length ? `${issue.path.join(".")}: ` : "";
+    throw new AgentRosterRestoreError(
+      `Retained agent "${agentId}" entry is invalid: ${location}${issue?.message ?? "invalid agent config"}`,
+    );
+  }
+  if (parsed.data.workspace !== undefined && path.normalize(parsed.data.workspace) !== workspace) {
+    throw new AgentRosterRestoreError(
+      `Retained agent "${agentId}" entry workspace conflicts with retained workspace.`,
+    );
+  }
+  if (parsed.data.name !== undefined && sanitizeAgentIdentityLine(parsed.data.name) !== name) {
+    throw new AgentRosterRestoreError(
+      `Retained agent "${agentId}" entry name conflicts with retained name.`,
+    );
+  }
+  if (
+    model !== undefined &&
+    parsed.data.model !== undefined &&
+    resolveAgentModelPrimaryValue(parsed.data.model) !== model
+  ) {
+    throw new AgentRosterRestoreError(
+      `Retained agent "${agentId}" entry model conflicts with retained model.`,
+    );
+  }
+  const expectedAgentDir = path.normalize(resolveEffectiveAgentDir(config, agentId));
+  if (
+    parsed.data.agentDir !== undefined &&
+    path.normalize(parsed.data.agentDir) !== expectedAgentDir
+  ) {
+    throw new AgentRosterRestoreError(
+      `Retained agent "${agentId}" entry agentDir must match its canonical directory.`,
+    );
+  }
+  const normalized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(parsed.data)) {
+    if (key === "id" || value === undefined || !Object.hasOwn(entry, key)) {
+      continue;
+    }
+    normalized[key] = value;
+  }
+  return normalized as AgentEntryConfig;
+}
 
 export function prepareRetainedPostgresRoster(
   config: OpenClawConfig,
@@ -66,12 +137,30 @@ export function prepareRetainedPostgresRoster(
     ids.add(agentId);
     stores.add(storeId);
     schemas.add(schema);
+    const validatedEntry = validateRetainedAgentEntry(config, {
+      agentId,
+      name,
+      workspace,
+      model,
+      entry: agent.entry,
+    });
+    const effectiveModel =
+      model ??
+      (validatedEntry?.model !== undefined
+        ? resolveAgentModelPrimaryValue(validatedEntry.model)
+        : undefined);
     const existing = listAgentEntries(config).find((entry) => entry.id === agentId);
     if (existing) {
+      const entryConflicts =
+        validatedEntry !== undefined &&
+        Object.entries(validatedEntry).some(
+          ([key, value]) => !isDeepStrictEqual(existing[key as keyof typeof existing], value),
+        );
       if (
         existing.name !== name ||
         resolveAgentWorkspaceDir(config, agentId) !== workspace ||
-        (model !== undefined && resolveAgentModelPrimaryValue(existing.model) !== model)
+        (model !== undefined && resolveAgentModelPrimaryValue(existing.model) !== model) ||
+        entryConflicts
       ) {
         throw new AgentRosterRestoreError(
           `Configured agent "${agentId}" conflicts with retained roster.`,
@@ -83,8 +172,32 @@ export function prepareRetainedPostgresRoster(
         name,
         workspace,
         model,
-        identity: { name },
+        identity: validatedEntry?.identity ?? { name },
       });
+      if (validatedEntry !== undefined) {
+        const currentEntry = nextConfig.agents?.entries?.[agentId];
+        nextConfig = {
+          ...nextConfig,
+          agents: {
+            ...nextConfig.agents,
+            entries: {
+              ...nextConfig.agents?.entries,
+              [agentId]: {
+                ...currentEntry,
+                ...validatedEntry,
+                name,
+                workspace,
+                ...(validatedEntry.model !== undefined
+                  ? { model: validatedEntry.model }
+                  : model !== undefined
+                    ? { model }
+                    : {}),
+                identity: validatedEntry.identity ?? currentEntry?.identity ?? { name },
+              },
+            },
+          },
+        };
+      }
     }
     return {
       agentId,
@@ -93,7 +206,7 @@ export function prepareRetainedPostgresRoster(
       storeId,
       schema,
       agentDir: resolveEffectiveAgentDir(nextConfig, agentId),
-      ...(model ? { model } : {}),
+      ...(effectiveModel ? { model: effectiveModel } : {}),
     };
   });
   return { nextConfig, agents };
@@ -173,30 +286,62 @@ export async function restoreRetainedPostgresRoster(params: {
       }
     };
     {
-      await using inspector = createAgentSchemaInspectionWorker();
-      for (const { agent, pathname } of retained) {
-        assertCurrent();
-        const inspection = await inspector.inspect({
-          pathname,
-          agentId: agent.agentId,
-          env: process.env,
-          supportedVersion: OPENCLAW_AGENT_SCHEMA_VERSION,
-          inspectOwnership: true,
-          expectedPostgresIdentity: { storeId: agent.storeId, namespace: agent.schema },
-        });
-        if (
-          !inspection ||
-          inspection.failure ||
-          inspection.reason ||
-          inspection.version !== OPENCLAW_AGENT_SCHEMA_VERSION ||
-          inspection.agentSchemaMeta?.agentId !== agent.agentId ||
-          inspection.agentSchemaMeta.role !== "agent" ||
-          inspection.agentSchemaMeta.schemaVersion !== inspection.version
-        ) {
-          throw new AgentRosterRestoreError(
-            `Agent "${agent.agentId}" does not own a current retained PostgreSQL store.`,
-          );
+      const concurrency = Math.min(RESTORE_INSPECTION_CONCURRENCY, retained.length);
+      const workers = Array.from({ length: concurrency }, () =>
+        createAgentSchemaInspectionWorker(),
+      );
+      let cursor = 0;
+      let hasError = false;
+      let firstError: unknown;
+      try {
+        await Promise.all(
+          workers.map(async (inspector) => {
+            while (!hasError) {
+              const item = retained[cursor++];
+              if (!item) {
+                return;
+              }
+              try {
+                assertCurrent();
+                const inspection = await inspector.inspect({
+                  pathname: item.pathname,
+                  agentId: item.agent.agentId,
+                  env: process.env,
+                  supportedVersion: OPENCLAW_AGENT_SCHEMA_VERSION,
+                  inspectOwnership: true,
+                  expectedPostgresIdentity: {
+                    storeId: item.agent.storeId,
+                    namespace: item.agent.schema,
+                  },
+                });
+                if (
+                  !inspection ||
+                  inspection.failure ||
+                  inspection.reason ||
+                  inspection.version !== OPENCLAW_AGENT_SCHEMA_VERSION ||
+                  inspection.agentSchemaMeta?.agentId !== item.agent.agentId ||
+                  inspection.agentSchemaMeta.role !== "agent" ||
+                  inspection.agentSchemaMeta.schemaVersion !== inspection.version
+                ) {
+                  throw new AgentRosterRestoreError(
+                    `Agent "${item.agent.agentId}" does not own a current retained PostgreSQL store.`,
+                  );
+                }
+              } catch (error) {
+                if (!hasError) {
+                  hasError = true;
+                  firstError = error;
+                }
+                return;
+              }
+            }
+          }),
+        );
+        if (hasError) {
+          throw firstError;
         }
+      } finally {
+        await Promise.allSettled(workers.map((inspector) => inspector[Symbol.asyncDispose]()));
       }
     }
     assertCurrent();
@@ -206,9 +351,9 @@ export async function restoreRetainedPostgresRoster(params: {
         agents.map(({ agentId }) => agentId),
         params.warn ?? (() => {}),
       );
-      for (const { deletion } of retained) {
-        await settleAgentCreationTombstone(deletion);
-      }
+      await pMap(retained, ({ deletion }) => settleAgentCreationTombstone(deletion), {
+        concurrency: RESTORE_INSPECTION_CONCURRENCY,
+      });
     };
     if (published) {
       const agentIds = retained.flatMap(({ agent, deletion }) => (deletion ? [agent.agentId] : []));

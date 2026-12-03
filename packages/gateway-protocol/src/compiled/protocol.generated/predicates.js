@@ -749,7 +749,7 @@ var External = [
     /(^name$|^description$|^svg$)/u,
     /(^agentId$|^deleteFiles$)/u,
     /(^agents$)/u,
-    /(^agentId$|^name$|^workspace$|^model$|^storeId$|^schema$)/u,
+    /(^agentId$|^name$|^workspace$|^model$|^entry$|^storeId$|^schema$)/u,
     /(^agentId$)/u,
     /(^agentIds$)/u,
     /(^agentId$|^name$)/u,
@@ -4445,6 +4445,7 @@ var External = [
     check_6(value.name) &&
     check_6(value.workspace) &&
     (value.model === void 0 || !("model" in value) || check_65(value.model)) &&
+    (value.entry === void 0 || !("entry" in value) || check_460(value.entry)) &&
     check_6(value.storeId) &&
     check_6(value.schema),
   check_485 = (value) => check_486(value),
