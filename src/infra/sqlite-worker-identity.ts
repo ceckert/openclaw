@@ -1,5 +1,4 @@
 import fs, {
-  fstatSync,
   lstatSync,
   readdirSync,
   realpathSync,
