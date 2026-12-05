@@ -18,6 +18,7 @@ import {
   resolveSessionCreatorActor,
   sessionCreatorProfileId,
 } from "../../config/sessions/session-entry-provenance.js";
+import type { SessionMember as StoredSessionMember } from "../../config/sessions/session-membership-facts.types.js";
 import { resolveSessionPublicShare } from "../../config/sessions/session-public-share.js";
 import {
   setSessionMemberAccess,
