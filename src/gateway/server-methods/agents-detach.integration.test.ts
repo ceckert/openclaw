@@ -29,7 +29,13 @@ afterEach(resetDatabaseEngineSelectionForTest);
 async function preserveDetachedState(
   mode: (typeof modes)[number],
   connection?: string,
-  importAfterRestart = false,
+  {
+    importAfterRestart = false,
+    stateEngine = "sqlite",
+  }: {
+    importAfterRestart?: boolean;
+    stateEngine?: "sqlite" | "postgres";
+  } = {},
 ) {
   const migrationHeld = mode !== false;
   const prefix = `detach_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
@@ -124,7 +130,7 @@ async function preserveDetachedState(
         ...(connection
           ? {
               database: {
-                engine: "sqlite",
+                engine: stateEngine,
                 families: { agent: { engine: "postgres" } },
                 postgres: {
                   connection: {
@@ -173,7 +179,7 @@ async function preserveDetachedState(
         await server.startupSettled;
         stage("initial Gateway ready");
         expect(getDatabaseEngineSelection()?.effectiveEngines).toMatchObject({
-          state: "sqlite",
+          state: stateEngine,
           agent: connection ? "postgres" : "sqlite",
         });
         client = await connect();
@@ -203,9 +209,9 @@ async function preserveDetachedState(
         });
         const originalEngine = connection ? readAgentEngine("traveler") : undefined;
         if (connection) {
-          expect(readBackupEngine(state.statePath("state", "openclaw.sqlite"))).toEqual({
-            engine: "sqlite",
-          });
+          expect(readBackupEngine(state.statePath("state", "openclaw.sqlite")).engine).toBe(
+            stateEngine,
+          );
         }
         if (migrationHeld) {
           await client.request("cron.migration", {
@@ -307,7 +313,7 @@ async function preserveDetachedState(
         await expectSourceCronDenied();
         stage("detached source write and scheduler fences verified");
         if (!connection || importAfterRestart) {
-          // SQLite also covers an unrelated keeper session across the detached restart.
+          // Keep an unrelated session through the detached restart.
           await client.request("sessions.create", {
             agentId: "keeper",
             key: "agent:keeper:unaffected",
@@ -433,6 +439,16 @@ it.skipIf(!postgresConnection)(
 it.skipIf(!postgresConnection)(
   "reattaches an imported PostgreSQL agent after a detached Gateway restart",
   async () => {
-    await preserveDetachedState(false, postgresConnection, true);
+    await preserveDetachedState(false, postgresConnection, { importAfterRestart: true });
+  },
+);
+
+it.skipIf(!postgresConnection)(
+  "applies a live detach with PostgreSQL shared and agent stores",
+  async () => {
+    await preserveDetachedState(false, postgresConnection, {
+      importAfterRestart: true,
+      stateEngine: "postgres",
+    });
   },
 );
