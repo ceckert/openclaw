@@ -62,6 +62,7 @@ type DispatchState = {
 export type Job = {
   custody: SqliteWorkerRequestCustody;
   observation: WorkerRequestObservation;
+  retiredAgentCustody?: PreparedSqliteWorkerOpen["retiredAgentCustody"];
   signal?: AbortSignal;
   maintenanceScope?: OpenClawDatabaseMaintenanceScope;
   cleanupAccess?: Pick<StateDatabaseSchemaLease, "assertDatabaseAccess">;
@@ -146,6 +147,7 @@ export type OperationScope = {
 };
 export type EnqueueOptions = {
   requestClass?: string;
+  retiredAgentCustody?: PreparedSqliteWorkerOpen["retiredAgentCustody"];
   maintenanceScope?: OpenClawDatabaseMaintenanceScope;
   cleanupAccess?: Pick<StateDatabaseSchemaLease, "assertDatabaseAccess">;
   createAdmission?: SqliteWorkerAdmissionFactory;
