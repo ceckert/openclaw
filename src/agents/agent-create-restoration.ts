@@ -200,8 +200,13 @@ export function createAgentPostCommitSettlement(params: {
       return;
     }
     handled = true;
-    await params.afterConfigCommit?.(params.agentId);
     const restored = params.isRestoredConfiguredDeletion();
+    if (params.afterConfigCommit) {
+      await params.afterConfigCommit(params.agentId);
+    } else if (params.deletion && (status === "created" || restored)) {
+      const { reviveAgentDatabases } = await import("../state/openclaw-agent-db-readers.js");
+      await reviveAgentDatabases([params.agentId]);
+    }
     await settleAgentCreationTombstone(
       !params.isTombstoneClaimed() && (status === "created" || restored)
         ? params.deletion
