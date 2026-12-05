@@ -1,7 +1,11 @@
+import { expectDefined } from "@openclaw/normalization-core";
+import { buildChannelInboundEventContext } from "openclaw/plugin-sdk/channel-inbound";
 import { createPluginRuntimeMock } from "openclaw/plugin-sdk/channel-test-helpers";
 import { resolveAgentRoute } from "openclaw/plugin-sdk/routing";
 import { describe, expect, it, vi } from "vitest";
+import { setMattermostRuntime } from "../runtime.js";
 import { resolveMattermostAccount } from "./accounts.js";
+import { resolveMattermostMonitorInboundAccess } from "./monitor-auth.js";
 import { buildMattermostEventPlan } from "./monitor-event-plan.js";
 import type { MattermostMonitorContext } from "./monitor-types.js";
 import type { OpenClawConfig } from "./runtime-api.js";
@@ -23,6 +27,7 @@ function monitor(accountId = "alice") {
   };
   const core = createPluginRuntimeMock();
   core.channel.routing.resolveAgentRoute = resolveAgentRoute;
+  core.channel.inbound.buildContext = buildChannelInboundEventContext;
   return {
     cfg,
     core,
@@ -42,27 +47,58 @@ describe("Mattermost channel session memory", () => {
     "shares one $type channel session across roots (existing thread: $existingThread)",
     async ({ type, existingThread }) => {
       const context = monitor();
-      const plans = await Promise.all(
-        ["first-root", "second-root"].map((root) =>
-          buildMattermostEventPlan(context, {
+      setMattermostRuntime(context.core);
+      const kind = type === "O" ? "channel" : "group";
+      for (const root of ["first-root", "second-root"]) {
+        const messageId = existingThread ? `reply-${root}` : root;
+        const plan = expectDefined(
+          await buildMattermostEventPlan(context, {
             channelId: "room",
             senderId: "member",
-            postId: existingThread ? `reply-${root}` : root,
+            postId: messageId,
             threadRootId: existingThread ? root : undefined,
             channelInfo: { id: "room", type },
             dropLabel: "post",
           }),
-        ),
-      );
-      const kind = type === "O" ? "channel" : "group";
-      for (const [index, plan] of plans.entries()) {
-        expect(plan?.finalizeContext({})).toMatchObject({
+          "Mattermost event plan",
+        );
+        const turn = plan.turn(messageId);
+        const channelIngress = await resolveMattermostMonitorInboundAccess({
+          account: context.account,
+          cfg: context.cfg,
+          senderId: "member",
+          senderName: "Member",
+          channelId: "room",
+          threadId: turn.threadId,
+          kind,
+          groupPolicy: "open",
+          storeAllowFrom: [],
+          allowTextCommands: false,
+          hasControlCommand: false,
+          contextBinding: {
+            agentId: turn.agentId,
+            sessionKey: turn.sessionKey,
+            messageId,
+            nativeChannelId: "room",
+            inboundEventKind: "user_request",
+          },
+        });
+        expect(channelIngress.ingress.decision).toBe("allow");
+        expect(
+          plan.buildContext({
+            channelIngress,
+            messageId,
+            sender: { name: "Member" },
+            message: { rawBody: "hello" },
+            commandAuthorized: channelIngress.commandAccess.authorized,
+          }),
+        ).toMatchObject({
           SessionKey: `agent:alice:mattermost:${kind}:room`,
-          ReplyToId: index === 0 ? "first-root" : "second-root",
-          MessageThreadId: index === 0 ? "first-root" : "second-root",
+          ReplyToId: root,
+          MessageThreadId: root,
           NativeChannelId: "room",
         });
-        expect(plan?.thread.parentSessionKey).toBeUndefined();
+        expect(plan.thread.parentSessionKey).toBeUndefined();
       }
     },
   );
