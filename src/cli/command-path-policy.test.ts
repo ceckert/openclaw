@@ -63,7 +63,7 @@ describe("command-path-policy", () => {
   });
 
   it("defers detach config ownership", () => {
-    expectResolvedPolicy(["agents detach"], { configGuard: "defer", networkProxy: "bypass" });
+    expectResolvedPolicy("agents detach", { configGuard: "defer", networkProxy: "bypass" });
   });
 
   it("loads only sandbox backend owner plugins for runtime commands", () => {
