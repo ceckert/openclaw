@@ -3,6 +3,7 @@ import type {
   SessionGitHubConfirmParams,
   SessionGitHubPublicationResult,
   SessionGitHubPublishParams,
+  SessionGitHubStatusResult,
 } from "../../packages/gateway-protocol/src/schema/session-github-publication.js";
 import type { PreparedGitHubPublicationIdentity } from "../agents/github-tool-identity.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
@@ -545,7 +546,7 @@ export function createRepositoryGitHubPublicationCoordinator(params: {
         execute(prepared, { assertCustody, assertCurrent: action.assertCurrent, action }),
       );
     },
-    async processClaim(claim: WorkerSessionTurnClaim) {
+    async processClaim(claim: WorkerSessionTurnClaim): Promise<SessionGitHubPublicationResult[]> {
       const results = [];
       const selected = (
         await listRepositoryGitHubPublicationsAsync({
@@ -595,12 +596,15 @@ export function createRepositoryGitHubPublicationCoordinator(params: {
       session: SessionIdentity,
       requestId: string,
       prepared: PreparedRepositoryPublicationStatus | undefined,
-    ) {
+    ): Promise<SessionGitHubStatusResult | undefined> {
       const row = await readRepositoryGitHubPublicationAsync(requestId);
       params.assertCurrent();
       return row ? personalStatus(row, action, session, prepared) : undefined;
     },
-    async personalPending(action: PersonalGitHubAction, session: SessionIdentity) {
+    async personalPending(
+      action: PersonalGitHubAction,
+      session: SessionIdentity,
+    ): Promise<SessionGitHubStatusResult | null> {
       action.assertCurrent();
       const row = await readPendingRepositoryGitHubPublication({
         ownerProfileId: action.owner,
