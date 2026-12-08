@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { resolveAgentDir } from "../agents/agent-scope-config.js";
 import { PreparedModelRuntimePublicationSupersededError } from "../agents/prepared-model-runtime.errors.js";
 import * as models from "../agents/prepared-model-runtime.js";
+import { resolveDefaultAgentWorkspaceDir } from "../agents/workspace-default-path.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { createEmptyPluginRegistry } from "../plugins/registry-empty.js";
 import * as secrets from "../secrets/runtime.js";
@@ -78,6 +79,7 @@ it.for(["config", "secrets", "owner", "shutdown", "model-failure", "model-supers
         activateGatewayAgentDatabaseStartup({
           admission,
           context,
+          defaultWorkspaceDir: resolveDefaultAgentWorkspaceDir(env),
           preparationReady: Promise.resolve(),
           waitForPostReadyWork: () => Promise.resolve(),
           getConfig: () => config,
@@ -102,16 +104,16 @@ it.for(["config", "secrets", "owner", "shutdown", "model-failure", "model-supers
             throw new Error("startup owner revoked");
           }
         };
-        const publish = preparePendingAgentDatabase(refusal, { env, assertCurrent }, () =>
-          activation!.publishAgent({
+        const publish = preparePendingAgentDatabase(refusal, { env, assertCurrent }, async () => {
+          await activation!.publishAgent({
             agentId,
             paths,
             env,
             signal: lifetime.signal,
             assertCurrent,
             phase: vi.fn(),
-          }),
-        );
+          });
+        });
         void publish.catch(() => undefined);
         try {
           await Promise.race([entered.promise, publish]);

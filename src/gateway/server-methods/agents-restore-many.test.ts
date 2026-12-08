@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { expectDefined } from "@openclaw/normalization-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getConfigWriteAfterCommit } from "../../config/runtime-write-application.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
@@ -234,7 +235,7 @@ describe("retained PostgreSQL roster", () => {
   });
 
   it("resumes tombstone settlement after publication without changing config", async () => {
-    const agent = request.agents[1];
+    const agent = expectDefined(request.agents[1], "second retained agent");
     const agentDir = path.join(directory, "agents", agent.agentId, "agent");
     const journal = {
       agentDir,
