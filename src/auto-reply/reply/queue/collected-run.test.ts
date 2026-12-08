@@ -81,7 +81,7 @@ describe("collected sender authority", () => {
         active = false;
         expect(getCommandSenderAuthority(collected)?.()).toBeUndefined();
       } finally {
-        clearFollowupQueue(key);
+        clearFollowupQueue(key, "reset");
         audit.close();
       }
     },

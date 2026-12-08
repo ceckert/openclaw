@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { runOpenClawStateWriteTransaction } from "../../state/openclaw-state-db.js";
 import { withOpenClawTestState } from "../../test-utils/openclaw-test-state.js";
-import { readCronJobScratchState, writeCronJobScratch } from "../scratch-store.js";
+import { readCronJobScratchState } from "../scratch-store.js";
 import {
   loadCronJobsStoreWithConfigJobs,
   saveCronJobsStore,
   saveCronJobsStoreChanges,
 } from "../store.js";
+import { writeCronJobScratch } from "../store.worker.test-support.js";
 import type { CronStoredJob, CronStoreFile } from "../types.js";
 import { cronStoreKey } from "./key.js";
 import {
