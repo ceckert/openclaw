@@ -44,6 +44,7 @@ const baseParams = {
   cfg: {},
   messageChannel: "webchat",
   opts: { message: "hello" },
+  sessionEntry: undefined,
   spawnedBy: undefined,
 };
 

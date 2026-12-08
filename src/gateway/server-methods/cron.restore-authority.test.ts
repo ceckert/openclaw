@@ -15,12 +15,6 @@ import { callCron, createHistoryJob, createReadService } from "./cron-read.test-
 import { cronAccountPolicy, createCronCallerClient } from "./cron.validation.test-support.js";
 import type { GatewayClient } from "./types.js";
 
-// Credential capture is exercised by cron.inference-binding.test.ts; these fixtures have no account.
-vi.mock("../../cron/inference-binding.runtime.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../cron/inference-binding.runtime.js")>()),
-  captureCronInferenceBinding: async () => undefined,
-}));
-
 const sessionKey = "agent:main:discord:direct:owner-1";
 const accountId = "work";
 const cfg: OpenClawConfig = {};

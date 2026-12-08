@@ -340,7 +340,7 @@ describe("managed reload authored source", () => {
       });
       await harness.reloader.ready;
       const application = createRuntimeConfigWriteApplication();
-      const settled: string[] = [];
+      const settled: RuntimeConfigWriteApplicationStatus[] = [];
       void application.result.then((status) => settled.push(status));
 
       harness.emitWrite(

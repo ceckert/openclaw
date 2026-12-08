@@ -139,7 +139,9 @@ it("preserves an existing destination without admitting a byte copy", async () =
   const admission = vi.fn();
 
   await expect(
-    copySqliteFile(source, target, await fs.stat(source, { bigint: true }), admission),
+    copySqliteFile(source, target, await fs.stat(source, { bigint: true }), {
+      beforeByteCopy: admission,
+    }),
   ).rejects.toMatchObject({ code: "already-exists" });
   expect(admission).not.toHaveBeenCalled();
   expect(await fs.readFile(source, "utf8")).toBe("source bytes");
