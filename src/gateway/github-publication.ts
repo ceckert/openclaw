@@ -625,13 +625,17 @@ export function createGitHubPublicationCoordinator(params: {
     ): SessionGitHubStatusResult {
       return refuseLegacyPublication("personalStatus", "personalStatusAsync");
     },
-    async personalStatusAsync(...args: Parameters<typeof repository.personalStatusAsync>) {
+    async personalStatusAsync(
+      ...args: Parameters<typeof repository.personalStatusAsync>
+    ): Promise<SessionGitHubStatusResult> {
       return (
         (await repository.personalStatusAsync(...args)) ??
         personal.personalStatusAsync(args[0], args[1], args[2])
       );
     },
-    async personalPending(...args: Parameters<typeof personal.personalPending>) {
+    async personalPending(
+      ...args: Parameters<typeof personal.personalPending>
+    ): Promise<SessionGitHubStatusResult | null> {
       return (await repository.personalPending(...args)) ?? personal.personalPending(...args);
     },
     /** @deprecated Use confirmPersonalV2; final compatibility day: 2026-12-31; removal in the first January 2027 stable release. */
@@ -644,12 +648,14 @@ export function createGitHubPublicationCoordinator(params: {
         "with a host-prepared action",
       );
     },
-    async confirmPersonalV2(...args: Parameters<typeof personal.confirmPersonalV2>) {
+    async confirmPersonalV2(
+      ...args: Parameters<typeof personal.confirmPersonalV2>
+    ): Promise<SessionGitHubPublicationResult> {
       return (await repository.hasRequestAsync(args[0].requestId))
         ? repository.confirmPersonalV2(...args)
         : personal.confirmPersonalV2(...args);
     },
-    async processClaim(claim: WorkerSessionTurnClaim) {
+    async processClaim(claim: WorkerSessionTurnClaim): Promise<SessionGitHubPublicationResult[]> {
       return [...(await methods.processClaim(claim)), ...(await repository.processClaim(claim))];
     },
     async resumeSessionRequests(
