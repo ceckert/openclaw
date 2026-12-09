@@ -27,6 +27,7 @@ import { createMattermostPostHandler } from "./monitor-posts.js";
 import { createMattermostReactionHandler } from "./monitor-reactions.js";
 import { createMattermostMonitorResources } from "./monitor-resources.js";
 import { registerMattermostMonitorSlashCommands } from "./monitor-slash.js";
+import { createMattermostSystemEventHandler } from "./monitor-system-events.js";
 import type { MattermostMonitorContext } from "./monitor-types.js";
 import { createMattermostConnectOnce, type MattermostEventPayload } from "./monitor-websocket.js";
 import { runWithReconnect } from "./reconnect.js";
@@ -209,6 +210,7 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
   const groupHistory = createMattermostGroupHistory();
   const handlePost = createMattermostPostHandler(monitor, groupHistory);
   const handleReactionEvent = createMattermostReactionHandler(monitor);
+  const handleSystemEvent = createMattermostSystemEventHandler(monitor);
 
   type DebounceEntry = {
     post: MattermostIngressPost;
@@ -238,7 +240,11 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
     },
     serializeImmediate: true,
     shouldDebounce: (entry) => {
-      if (normalizeOptionalString(entry.post.type) !== undefined || entry.post.file_ids?.length) {
+      if (
+        normalizeOptionalString(entry.post.type) !== undefined ||
+        entry.post.file_ids?.length ||
+        entry.post.props?.octogeeRunControl !== undefined
+      ) {
         return false;
       }
       const text = normalizeOptionalString(entry.post.message) ?? "";
@@ -339,6 +345,7 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
     onPosted: ingress.receive,
     onEdited: groupHistory.edit,
     onReaction: handleReactionEvent,
+    onSystemEvent: handleSystemEvent,
   });
 
   let slashShutdownCleanup: Promise<void> | null = null;
