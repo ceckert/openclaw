@@ -18,6 +18,10 @@ export type GatewayCronServiceContract = CronServiceContract & {
   prepareStoreKey?(): Promise<string>;
   resolveLastDeliveryChannel?(job: CronStoredJob, patch: CronJobPatch): Promise<string | undefined>;
   getStoreKey?(): string;
+  migration(
+    request: import("../cron/migration.types.js").CronMigrationRequest,
+    assertCurrent?: () => void,
+  ): Promise<import("../cron/migration.types.js").CronMigrationResult>;
   quiesceJobs(
     jobs: readonly { id: string; revision: string }[],
     commitGuard: (cancel: () => void) => void | Promise<void>,
