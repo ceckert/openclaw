@@ -1,9 +1,16 @@
 import { isDeepStrictEqual } from "node:util";
+import {
+  deliveryQueueEntriesQuery,
+  inflateDeliveryQueueRow,
+} from "../infra/delivery-queue-sqlite-bound.js";
 import { executeSqliteQuerySync, getNodeSqliteKysely } from "../infra/kysely-sync.js";
+import { outboundDeliveryAgentIds } from "../infra/outbound/delivery-queue-agent.js";
+import { OUTBOUND_EXECUTABLE_QUEUE_NAMES } from "../infra/outbound/delivery-queue-namespaces.js";
 import {
   deferSqliteWorkerCommitReceipt,
   requestSqliteWorkerOperationAdmission,
 } from "../infra/sqlite-worker-operation-admission.js";
+import { AgentDeletionPendingError } from "../sessions/session-agent-work-admission-error.js";
 import { readTemplateInstallRecordFromDatabase } from "../templates/provenance-read.worker.js";
 import {
   readAgentDeletionJournalAuthorityInDatabase,
@@ -38,6 +45,35 @@ import type {
   WorkerOperationHandlers,
   WorkerWriteOperationContext,
 } from "./worker-operation-registry.js";
+
+function assertAgentOutboundDeliveryDrainedInDatabase(
+  database: OpenClawStateDatabase,
+  agentId: string,
+): void {
+  const seen = new Set<string>();
+  const rows = executeSqliteQuerySync(
+    database.db,
+    deliveryQueueEntriesQuery(database, OUTBOUND_EXECUTABLE_QUEUE_NAMES, "unfinished")
+      .select("queue_name")
+      .orderBy("enqueued_at", "asc")
+      .orderBy("id", "asc"),
+  ).rows;
+  for (const row of rows) {
+    const entry = inflateDeliveryQueueRow(row);
+    if (!entry) {
+      continue;
+    }
+    if (seen.has(entry.id)) {
+      throw new Error(`Ambiguous outbound delivery custody: ${entry.id}`);
+    }
+    seen.add(entry.id);
+    if (outboundDeliveryAgentIds(entry).includes(agentId)) {
+      throw new AgentDeletionPendingError(
+        `Agent ${agentId} has unfinished outbound delivery; wait for delivery recovery, then retry agents.detach.`,
+      );
+    }
+  }
+}
 
 export function assertAgentDeletionWorkerPredicate(
   database: OpenClawStateDatabase,
@@ -225,6 +261,10 @@ export const agentDeletionOperations = {
       context,
       (database) => {
         const { agentId, operationId } = input.guard.predicate;
+        const journal = readAgentDeletionJournalInDatabase(database, agentId);
+        if (journal?.phase === "detach-draining" || journal?.phase === "detach-retiring") {
+          assertAgentOutboundDeliveryDrainedInDatabase(database, agentId);
+        }
         if (!retireAgentDeletionJournalInDatabase(database, agentId, operationId)) {
           throw new Error(`Failed to retire deletion journal for agent ${agentId}.`);
         }
