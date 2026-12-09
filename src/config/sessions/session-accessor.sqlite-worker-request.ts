@@ -53,7 +53,7 @@ export class SqliteMutationWorkerRetiredError extends Error {
 }
 
 export function withSqliteMutationWorkerLifetime<T>(
-  options: { agentId: string; path: string; env?: NodeJS.ProcessEnv },
+  options: { agentId: string; path: string; env?: NodeJS.ProcessEnv; commitDeadlineNs?: bigint },
   run: (request: {
     assertCurrent: () => void;
     commitGate: SharedArrayBuffer;
@@ -66,7 +66,7 @@ export function withSqliteMutationWorkerLifetime<T>(
   const state = captureOpenClawStateDatabaseReadAdmission(
     resolveOpenClawStateSqlitePath(options.env),
   );
-  const commitGate = createSqliteReclamationCommitGate();
+  const commitGate = createSqliteReclamationCommitGate(options.commitDeadlineNs);
   const controller = new AbortController();
   const revoke = (reason: unknown) => {
     revokeSqliteReclamationCommit(commitGate);
