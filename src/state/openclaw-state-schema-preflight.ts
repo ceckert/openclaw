@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { assertLegacyCronCustodyConverted } from "../cron/store/migration-legacy.js";
 import { formatErrorMessage } from "../infra/errors.js";
 import { getAdmittedSqliteSchemaFacts } from "../infra/sqlite-schema-facts.js";
 import { SqliteSchemaMismatchError } from "../infra/sqlite-schema-issues.js";
@@ -108,6 +109,9 @@ export function inspectStateDatabaseSchema(
           contentVersion,
         ),
       ];
+    }
+    if (input.purpose === "runtime") {
+      assertLegacyCronCustodyConverted(database, pathname);
     }
     if (
       input.requireStartupMigrationReadiness &&
