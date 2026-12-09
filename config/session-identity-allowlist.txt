@@ -843,7 +843,6 @@ src/gateway/server-methods/agent-session-prepare.ts	5
 src/gateway/server-methods/agent-subagent-registration.ts	15
 src/gateway/server-methods/agent.ts	2
 src/gateway/server-methods/agents-delete-filesystem.ts	2
-src/gateway/server-methods/agents-delete.ts	1
 src/gateway/server-methods/agents-onboarding.ts	7
 src/gateway/server-methods/approval-run-cancellation.ts	4
 src/gateway/server-methods/artifacts-session-read.ts	4
