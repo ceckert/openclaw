@@ -394,6 +394,7 @@ export function createMentionInbox(params: MentionInboxOptions): MentionInbox {
       sessionRevision++;
     }
     invalidateTargets("sessionKey" in change ? change.sessionKey : undefined);
+    policy.invalidateDirectory();
   });
 
   const stopProfiles = onUserProfilesChanged(() => {
