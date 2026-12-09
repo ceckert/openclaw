@@ -6,6 +6,7 @@ import {
   type ChannelOutboundSessionRouteParams,
 } from "openclaw/plugin-sdk/core";
 import { normalizeLowercaseStringOrEmpty } from "openclaw/plugin-sdk/string-coerce-runtime";
+import { inspectMattermostAccount } from "./mattermost/accounts.js";
 
 function mattermostSessionKeyPeerKind(
   sessionKey: string | null | undefined,
@@ -71,6 +72,10 @@ export function resolveMattermostOutboundSessionRoute(params: ChannelOutboundSes
     replyToId: params.replyToId,
     threadId: params.threadId,
     currentSessionKey: params.currentSessionKey,
+    useSuffix:
+      kind === "direct" ||
+      inspectMattermostAccount({ cfg: params.cfg, accountId: params.accountId }).config
+        .threadSessionScope !== "channel",
     canRecoverCurrentThread: ({ route }) =>
       route.chatType !== "direct" || (params.cfg.session?.dmScope ?? "main") !== "main",
   });

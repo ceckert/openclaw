@@ -20,6 +20,12 @@ const MATTERMOST_WEBSOCKET_AUTH_TIMEOUT_MS = 30_000;
 const MATTERMOST_WEBSOCKET_HEALTH_CHECK_INTERVAL_MS = 30_000;
 const MATTERMOST_WEBSOCKET_PING_INTERVAL_MS = 30_000;
 const MATTERMOST_WEBSOCKET_PONG_TIMEOUT_MS = 10_000;
+export const MATTERMOST_SYSTEM_EVENTS: ReadonlySet<string> = new Set([
+  "post_edited",
+  "post_deleted",
+  "user_added",
+  "user_removed",
+]);
 const MattermostEventPayloadSchema = z.object({
   event: z.string().optional(),
   status: z.string().optional(),
@@ -28,6 +34,9 @@ const MattermostEventPayloadSchema = z.object({
     .object({
       post: z.unknown().optional(),
       reaction: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+      // Membership events name the affected user here; `remover_id` is the actor on removal.
+      user_id: z.string().optional(),
+      remover_id: z.string().optional(),
       channel_id: z.string().optional(),
       channel_name: z.string().optional(),
       channel_display_name: z.string().optional(),
@@ -66,6 +75,8 @@ type CreateMattermostConnectOnceOpts = {
   onPosted: (rawEvent: string) => Promise<void>;
   onEdited?: (post: MattermostPost) => void;
   onReaction: (payload: MattermostEventPayload) => Promise<void>;
+  /** Edits, deletions and channel membership changes; omitted when the monitor ignores them. */
+  onSystemEvent?: (payload: MattermostEventPayload) => Promise<void>;
   getBotUpdateAt: () => Promise<number>;
 };
 
@@ -261,8 +272,16 @@ export function createMattermostConnectOnce(
             if (post) {
               opts.onEdited?.(post);
             }
+          }
+          if (opts.onSystemEvent && payload.event && MATTERMOST_SYSTEM_EVENTS.has(payload.event)) {
+            try {
+              await opts.onSystemEvent(payload);
+            } catch (err) {
+              opts.runtime.error?.(`mattermost system event handler failed: ${String(err)}`);
+            }
             return;
           }
+
           if (payload.event !== "posted") {
             return;
           }
