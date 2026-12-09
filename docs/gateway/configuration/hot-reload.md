@@ -85,6 +85,7 @@ In a `config.patch` or `config.apply` response, `sentinel.payload.stats.requires
 
 - [Inbound debounce settings](/concepts/messages#inbound-debouncing) apply to the next inbound message.
 - Manually stopped accounts stay stopped until you start them.
+- On channels with account-scoped reloads, removing a named account stops it and clears its runtime state without waiting for unrelated requests. Sibling accounts stay connected. Changing shared settings or `accounts.default` reloads the whole channel.
 - While a channel or plugin reloads, its webhook routes return `503` with `Retry-After: 1`. Senders must retry.
 
 ### Models, agents, and sessions
