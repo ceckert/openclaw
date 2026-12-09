@@ -4,6 +4,7 @@ import type {
   RealtimeVoiceAudioFormat,
   RealtimeVoiceBridgeCallbacks,
   RealtimeVoiceGatewayControl,
+  RealtimeVoiceGatewayRelayTransport,
   RealtimeVoiceProviderCapabilities,
   RealtimeVoiceProviderConfig,
   RealtimeVoiceTool,
@@ -35,6 +36,7 @@ export type RealtimeVoiceBridgeCreateRequest = RealtimeVoiceBridgeCallbacks & {
   interruptResponseOnInputAudio?: boolean;
   tools?: RealtimeVoiceTool[];
   runAgentConsult?: RealtimeVoiceAgentConsultRunner;
+  gatewayRelayTransport?: RealtimeVoiceGatewayRelayTransport;
 };
 
 export type RealtimeVoiceBrowserSessionCreateRequest = {
