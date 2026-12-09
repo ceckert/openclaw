@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   getNodeDesktopService: vi.fn<
     () =>
       | {
+          beginComputerRequest(): Promise<undefined>;
           takeControl(nodeId: string, key: string): void;
           assertComputerInputAllowed(nodeId: string): void;
         }
@@ -420,6 +421,7 @@ describe("node.invoke desktop arbitration", () => {
     const takeControl = vi.fn();
     mocks.getNodeDesktopService.mockReturnValue({
       takeControl,
+      beginComputerRequest: vi.fn(async () => undefined),
       assertComputerInputAllowed: vi.fn(),
     });
     const invoke = vi.fn<NodeRegistry["invoke"]>();
@@ -445,7 +447,9 @@ describe("node.invoke desktop arbitration", () => {
       const assertComputerInputAllowed = vi.fn(() => {
         throw new Error("Computer input paused");
       });
+      const beginComputerRequest = vi.fn(async () => undefined);
       mocks.getNodeDesktopService.mockReturnValue({
+        beginComputerRequest,
         takeControl: vi.fn(),
         assertComputerInputAllowed,
       });
@@ -465,6 +469,7 @@ describe("node.invoke desktop arbitration", () => {
         expect(invoke).not.toHaveBeenCalled();
       } else {
         expect(assertComputerInputAllowed).not.toHaveBeenCalled();
+        expect(beginComputerRequest).toHaveBeenCalledOnce();
         expect(invoke).toHaveBeenCalledOnce();
       }
     },
