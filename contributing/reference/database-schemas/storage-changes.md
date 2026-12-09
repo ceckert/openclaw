@@ -390,6 +390,12 @@ The inventory also classifies a few file-scoped constructs with no PostgreSQL SQ
 The lexical gate examines `.sql` files minus comments, all static parts of templates whose tag's final identifier ends in `sql` (case-insensitive), strings and untagged templates starting after whitespace and `(` with an uppercase SQL statement keyword, and the `orReplace`/`orIgnore`/`orAbort`/`orFail`/`orRollback` method calls; construct regexes remain case-insensitive, exclude SQL double-quoted text, require `name(` for functions, and require `PRAGMA <name>` or `pragma_<name>(` for `data_version`/`schema_version`/`user_version`.
 Prose, fragments without a statement prefix, and substitutions are ignored, accepting under-counts for assembled SQL; both revisions use identical rules without type, symbol, import, or SQL token-role analysis, and runtime behavior and schemas are unchanged.
 
+The reviewed Octogee predecessor import reads explicit `rowid`
+sites inside `src/cron/store/migration-legacy.ts#migrateLegacyCronMigrationCustody`.
+Doctor's verified backup and transaction own those historical reads; runtime
+scheduler custody uses native retained KV. Decimal physical identities bind the
+unchanged source rows, while relative ordinals preserve transition order in KV.
+
 <a id="experimental-postgresql-engine-workboard-pilot" />
 
 ### PostgreSQL engine
