@@ -6,7 +6,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import { closeGatewayTestWebSocket } from "../../test/helpers/gateway-websocket.js";
 import { withinTest } from "../../test/helpers/promise.js";
 import { observeHostDataSql } from "../../test/helpers/sqlite-statement-execution-counter.js";
-import { saveAuthProfileStore } from "../agents/auth-profiles.js";
 import {
   getRuntimeAuthProfileStoreSnapshotCore,
   updateRuntimeAuthProfileStoreSnapshot,
@@ -65,6 +64,9 @@ import { assertOpenClawDatabasesReady } from "../state/openclaw-database-preflig
 import { closeStateDatabaseForTest } from "../test-utils/database-cleanup.js";
 import { acquireTestPortBlock, type TestPortClaim } from "../test-utils/port-claims.js";
 import "./server-methods/chat-send-external-entry.js";
+import "./server-startup-early.js";
+import "./server-startup-post-attach.js";
+import { saveStartupRecoveryAuthProfile } from "./server-startup-session-migration.test-support.js";
 import { loadGatewayTestConfig } from "./test-helpers.config-runtime.js";
 import { gatewayReplyMock, testState } from "./test-helpers.runtime-state.js";
 import {
@@ -212,19 +214,7 @@ it.for([
     await waitForSessionTranscriptIndexReconcile(scope);
     const database = openOpenClawAgentDatabase(scope);
     if (outcome === "recover") {
-      saveAuthProfileStore(
-        {
-          version: 1,
-          profiles: {
-            "anthropic:startup-recovery": {
-              type: "api_key",
-              provider: "anthropic",
-              keyRef: { source: "env", provider: "default", id: "OPENCLAW_TEST_RECOVERY_SECRET" },
-            },
-          },
-        },
-        path.dirname(database.path),
-      );
+      saveStartupRecoveryAuthProfile(database.path);
     }
     if (outcome !== "fast") {
       database.db.prepare("UPDATE session_transcript_index_state SET needs_rebuild = 1").run();
@@ -449,7 +439,7 @@ it.for([
       const chatParams = {
         sessionKey: `agent:${agentId}:startup-dispatch`,
         message: "Synthetic startup dispatch",
-        idempotencyKey: `startup-dispatch-${agentId}`,
+        idempotencyKey: `startup-dispatch-${agentId}-${outcome}`,
       };
       if (paused) {
         expect(refusal()).toMatchObject({
@@ -583,6 +573,20 @@ it.for([
         expect(snapshot?.degradedOwners?.some((owner) => owner.paths.includes(agentPath))).toBe(
           false,
         );
+        if (agentId === "worker") {
+          const status = await rpcReq<{ providers: unknown[]; unavailable?: unknown }>(
+            chatClient!,
+            "models.authStatus",
+            { agentId },
+          );
+          expect(status).toMatchObject({ ok: true, payload: { providers: expect.any(Array) } });
+          expect(status.payload?.unavailable).toBeUndefined();
+          expect(status.payload?.providers).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ provider: "anthropic", status: "static" }),
+            ]),
+          );
+        }
         expect((await probeGateway(port, "/readyz")).status).toBe(200);
         expect(await rpcReq(chatClient!, "chat.send", chatParams)).toMatchObject({ ok: true });
         await withinTest(dispatched.promise, signal);

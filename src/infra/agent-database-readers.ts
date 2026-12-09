@@ -57,8 +57,12 @@ export function registerAgentDatabaseReaderCloser(closer: AgentDatabaseReaderClo
 }
 
 export function isDeletedAgentDatabasePath(pathname: string, agentId?: string): boolean {
-  const deletedAgentId = readers.deleted.get(path.resolve(pathname));
+  const deletedAgentId = getDeletedAgentDatabaseOwner(pathname);
   return deletedAgentId !== undefined && (agentId === undefined || deletedAgentId === agentId);
+}
+
+export function getDeletedAgentDatabaseOwner(pathname: string): string | undefined {
+  return readers.deleted.get(path.resolve(pathname));
 }
 
 export function captureDeletedAgentDatabaseFences(): [string, string][] {
