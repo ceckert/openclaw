@@ -9,6 +9,7 @@ export type DoctorOptions = {
   deep?: boolean;
   /** Live integrity scope; only the explicit `openclaw doctor` command sets it. */
   integrityCheck?: "quick" | "full";
+  skipRecoveryBackups?: boolean;
   repair?: boolean;
   force?: boolean;
   generateGatewayToken?: boolean;

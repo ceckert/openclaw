@@ -313,6 +313,18 @@ To replace one object or list completely instead of merging it, use `--replace-p
 openclaw config patch --file ./discord.patch.json5 --replace-path 'channels.discord.guilds["123"].channels'
 ```
 
+For an intentional large reduction, use `config patch --allow-size-drop` with the
+Gateway stopped. The flag permits only the size reduction; schema validation,
+explicit agent-removal authorization, read-only mode, and concurrent-write guards
+still apply. Remove roster entries explicitly with `null`. Normal backups and
+config recovery remain enabled, and a successful write records the new config as
+the accepted health baseline. The command refuses a live Gateway owner instead
+of routing this offline-only option through RPC.
+
+```bash
+openclaw config patch --file ./smaller-config.patch.json5 --allow-size-drop
+```
+
 ## Dry run
 
 `--dry-run` checks a change without saving it. It works with `config set`, `config patch`, and `config unset`, and never contacts the Gateway.

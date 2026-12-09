@@ -170,6 +170,7 @@ export async function backupDoctorMigrationDatabases(params: {
   databasePaths: readonly string[];
   verifiedSnapshots?: readonly BackupSqliteSnapshotFact[];
   versionMigrationsOnly?: boolean;
+  skipRecoveryBackups?: boolean;
   check?: "quick" | "full";
   repair?: { key: string; validate?: (database: DatabaseSync) => void };
   sqliteAuthority?: DoctorSqliteMaintenanceAuthority;
@@ -219,6 +220,10 @@ export async function backupDoctorMigrationDatabases(params: {
   const maintenance = getOpenClawDatabaseMaintenanceScope();
   if (!maintenance?.ownsSchemaMaintenance) {
     throw new Error("Pre-migration SQLite backups require Doctor maintenance ownership.");
+  }
+  if (params.skipRecoveryBackups) {
+    maintenance.assertAdmission();
+    return { changes: [], warnings: [], versionMigrations: params.pendingMigrations };
   }
   const retainSharedImage =
     !hasUpdateDoctorMigrationCapture() &&
