@@ -5,7 +5,8 @@ import type { SessionEntry } from "./types.js";
 export type SessionSharingExpectedEntry = Pick<
   SessionEntry,
   "sessionId" | "createdActor" | "visibility" | "incognito"
->;
+> &
+  Partial<Pick<SessionEntry, "createdVia">>;
 
 export type SessionMentionInvitation = {
   addedBy: string;
