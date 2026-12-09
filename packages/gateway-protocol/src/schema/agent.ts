@@ -338,5 +338,31 @@ export type ConversationTurnReply = Static<typeof ConversationTurnReplySchema>;
 export type ConversationTurnResult = Static<typeof ConversationTurnResultSchema>;
 export type MessageActionParams = Static<typeof MessageActionParamsSchema>;
 export type PollParams = Static<typeof PollParamsSchema>;
+export const AgentsDetachParamsSchema = closedObject({
+  agentId: NonEmptyString,
+});
+
+export const AgentsRestoreManyParamsSchema = closedObject({
+  agents: Type.Array(
+    closedObject({
+      agentId: NonEmptyString,
+      name: NonEmptyString,
+      workspace: NonEmptyString,
+      model: Type.Optional(NonEmptyString),
+      storeId: NonEmptyString,
+      schema: NonEmptyString,
+    }),
+    { minItems: 1, maxItems: 32 },
+  ),
+});
+
+export type AgentsRestoreManyParams = Static<typeof AgentsRestoreManyParamsSchema>;
+
+export const AgentsDetachManyParamsSchema = closedObject({
+  agentIds: Type.Array(NonEmptyString, { minItems: 1, maxItems: 8, uniqueItems: true }),
+});
+
+export type AgentsDetachParams = Static<typeof AgentsDetachParamsSchema>;
+
 export type AgentWaitParams = Static<typeof AgentWaitParamsSchema>;
 export type WakeParams = Static<typeof WakeParamsSchema>;
