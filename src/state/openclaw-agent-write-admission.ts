@@ -43,6 +43,7 @@ import {
   waitForStoreWriterDrain,
 } from "../shared/store-writer-queue.js";
 import { shortenHomePath } from "../utils.js";
+import { captureRetiredAgentDatabaseCustody } from "./agent-deletion-cleanup.js";
 import type { OpenClawAgentDatabaseOptions } from "./openclaw-agent-db-contract.js";
 import { resolveOpenClawAgentSqlitePath } from "./openclaw-agent-db.paths.js";
 import {
@@ -576,6 +577,9 @@ async function runAgentDatabasePathWriteAdmission<T>(
   readWriter?: PostgresWriterSelection | "history" | "stop",
   resolveChatKeys?: () => Promise<readonly string[]>,
   sharedKeys?: readonly string[],
+  retiredAgentCustody?: Parameters<
+    typeof prepareSqliteDatabaseAdmissionAsync
+  >[0]["retiredAgentCustody"],
 ): Promise<T> {
   let queueKeys: readonly string[] | undefined = sharedKeys
     ? undefined
@@ -674,6 +678,7 @@ async function runAgentDatabasePathWriteAdmission<T>(
                       identity: currentIdentity,
                       expectedIdentity: identity.key.startsWith("file:") ? identity : undefined,
                       assertCurrent: () => signal?.throwIfAborted(),
+                      retiredAgentCustody,
                     });
                     if (!prepared || prepared.canonicalPath !== storePath) {
                       throw new Error("Agent database target changed before write admission");
@@ -833,6 +838,9 @@ export async function runOpenClawAgentWorkerWrite<T>(
           "chatKeys" in options.admissionScope
           ? options.admissionScope.postgresWriter
           : undefined,
+        undefined,
+        undefined,
+        captureRetiredAgentDatabaseCustody(options),
       ),
     caller,
     worker,

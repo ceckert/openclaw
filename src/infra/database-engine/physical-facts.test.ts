@@ -14,6 +14,7 @@ import type { PostgresSqlConnection } from "../sql-connection.js";
 import { publishSqliteDatabaseSchemaChange } from "../sqlite-database-admission.js";
 import { admitSqliteSchema, getSqliteReadOperationRevision } from "../sqlite-schema-facts.js";
 import { conformanceWorkerResult, spawnConformanceWorker } from "./conformance.test-support.js";
+import { beginOwnedReadSnapshot } from "./owned-read-snapshot.js";
 import {
   physicalFactsTestEntrypoint,
   type PhysicalFactsTestResult,
@@ -32,6 +33,9 @@ it.each([
   { store: "agent", held: true, stage: "read" },
   { store: "agent", held: false, stage: "begin-failure" },
   { store: "agent", held: true, stage: "begin-failure" },
+  { store: "agent", held: "stream", stage: "begin" },
+  { store: "agent", held: "stream", stage: "read" },
+  { store: "agent", held: "stream", stage: "begin-failure" },
   { store: "state", held: false, stage: "begin" },
   { store: "state", held: false, stage: "read" },
 ])(
@@ -121,7 +125,10 @@ it.each([
     };
     const run = () => {
       if (held) {
-        const end = beginPostgresReadOnlyTransaction(db);
+        const end =
+          held === "stream"
+            ? beginOwnedReadSnapshot(db).close
+            : beginPostgresReadOnlyTransaction(db);
         let success = false;
         try {
           read();

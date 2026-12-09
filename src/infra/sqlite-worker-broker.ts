@@ -334,6 +334,7 @@ export class SqliteWorkerBroker {
           maintenanceScope: options.maintenanceScope,
           cleanupAccess: options.cleanupAccess,
           createAdmission: options.createAdmission ?? options.createOpenAdmission,
+          retiredAgentCustody: options.retiredAgentCustody,
         },
       ).then(async () => {
         opening.initialized = true;
@@ -488,6 +489,7 @@ export class SqliteWorkerBroker {
       createAdmission,
       maintenanceScope,
       cleanupAccess,
+      retiredAgentCustody,
     } = options;
     const reject = (error: Error) => {
       observation.completed();
@@ -524,6 +526,7 @@ export class SqliteWorkerBroker {
     const job: Job = {
       custody: dispatchState?.custody ?? slot.custody.createRequest(),
       observation,
+      retiredAgentCustody,
       signal,
       maintenanceScope,
       cleanupAccess,
