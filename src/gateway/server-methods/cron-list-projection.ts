@@ -12,7 +12,9 @@ import {
 import type { CronJob } from "../../cron/types.js";
 import { freezeTrustedJsonSnapshot } from "../../shared/immutable-data.js";
 import { registerSerializedJsonArray } from "../serialized-json.js";
+import { cronOperatorJobReadView } from "./cron-restore-authority.js";
 
+type Mode = "compact" | "full" | "operator";
 type Page = { key: string; jobs: ReturnType<typeof prepareJobs> };
 type Projections = {
   defaultAgentId: string | undefined;
@@ -22,10 +24,12 @@ type Projections = {
       confirmed: boolean;
       compact?: ReturnType<typeof prepareJob>;
       full?: ReturnType<typeof prepareJob>;
+      operator?: ReturnType<typeof prepareJob>;
     }
   >;
   compact?: Page;
   full?: Page;
+  operator?: Page;
 };
 const projections = new WeakMap<CronServiceContract, Projections>();
 
@@ -33,17 +37,18 @@ export function projectCronListPage(
   owner: CronServiceContract,
   { confirmedChannels, selectedJobIds: _selectedJobIds, ...page }: CronListPageResult,
   compact: boolean,
+  operator = false,
 ) {
   const defaultAgentId = owner.getDefaultAgentId();
   const key = JSON.stringify([page.snapshotRevision, page.offset, page.limit]);
-  const mode = compact ? "compact" : "full";
+  const mode: Mode = compact ? "compact" : operator ? "operator" : "full";
   let cached = projections.get(owner);
   if (!cached || cached.defaultAgentId !== defaultAgentId) {
     cached = { defaultAgentId, rows: new WeakMap() };
     projections.set(owner, cached);
   }
   if (cached[mode]?.key !== key) {
-    cached[mode] = { key, jobs: prepareJobs(page.jobs, cached, compact, confirmedChannels) };
+    cached[mode] = { key, jobs: prepareJobs(page.jobs, cached, mode, confirmedChannels) };
   }
   return { ...page, jobs: cached[mode].jobs };
 }
@@ -51,10 +56,9 @@ export function projectCronListPage(
 function prepareJobs(
   jobs: CronJob[],
   cached: Projections,
-  compact: boolean,
+  mode: Mode,
   confirmedChannels?: ReadonlyMap<string, CronCreatorChannelCheck>,
 ) {
-  const mode = compact ? "compact" : "full";
   const rows = jobs.map((job) => {
     const check = confirmedChannels?.get(job.id);
     const confirmed = check !== undefined;
@@ -63,7 +67,7 @@ function prepareJobs(
       prepared = { confirmed };
       cached.rows.set(job, prepared);
     }
-    return (prepared[mode] ??= prepareJob(job, cached.defaultAgentId, compact, check));
+    return (prepared[mode] ??= prepareJob(job, cached.defaultAgentId, mode, check));
   });
   return registerSerializedJsonArray(
     Object.freeze(rows.map(({ row }) => row)),
@@ -74,15 +78,17 @@ function prepareJobs(
 function prepareJob(
   job: CronJob,
   defaultAgentId: string | undefined,
-  compact: boolean,
+  mode: Mode,
   confirmedChannels?: CronCreatorChannelCheck,
 ) {
   const row = freezeTrustedJsonSnapshot({
-    ...(compact
+    ...(mode === "compact"
       ? compactCronListJob(toPublicCronJob(job))
-      : cronJobReadView(job, confirmedChannels)),
+      : mode === "operator"
+        ? cronOperatorJobReadView(job, confirmedChannels)
+        : cronJobReadView(job, confirmedChannels)),
     effectiveAgentId: tryResolveCronJobEffectiveAgentId(job, defaultAgentId) ?? null,
-    ...(compact && cronJobNeedsCreatorReauthorization({ job, confirmedChannels })
+    ...(mode === "compact" && cronJobNeedsCreatorReauthorization({ job, confirmedChannels })
       ? { reauthorizationRequired: true }
       : {}),
   });

@@ -17,6 +17,7 @@ import { captureHumanCronAccess, cronViewerAccess } from "./cron-human-owner.js"
 import { assertCronReadCurrent, respondInvalidCronParams } from "./cron-job-access.js";
 import { startCronListDiagnostics } from "./cron-list-diagnostics.js";
 import { projectCronListPage } from "./cron-list-projection.js";
+import { cronCallerIsOperator } from "./cron-restore-authority.js";
 import { createCronSessionVisibility, cronJobIsVisible } from "./cron-visibility.js";
 import { createPreparedReadHandler } from "./prepared-read.js";
 import { assertValidParams } from "./validation.js";
@@ -215,7 +216,12 @@ export const cronListHandler = createPreparedReadHandler((options) => {
         };
         diagnostics?.setReturnedCount(page.jobs.length);
         diagnostics?.mark("projection");
-        const projected = projectCronListPage(context.cron, page, p.compact === true);
+        const projected = projectCronListPage(
+          context.cron,
+          page,
+          p.compact === true,
+          cronCallerIsOperator(client),
+        );
         if (p.compact === true || p.includeDeliveryPreviews === false) {
           assertPageCurrent();
           respond(true, projected, undefined);
