@@ -416,7 +416,7 @@ extensions/matrix/src/setup-core.ts	5
 extensions/matrix/src/setup-dm-policy.ts	5
 extensions/matrix/src/test-runtime.ts	9
 extensions/matrix/src/tool-actions.ts	1
-extensions/mattermost/src/channel.ts	5
+extensions/mattermost/src/channel.ts	1
 extensions/mattermost/src/mattermost/client.ts	5
 extensions/mattermost/src/mattermost/directory.ts	2
 extensions/mattermost/src/mattermost/interactions.ts	3
@@ -443,7 +443,6 @@ extensions/memory-core/src/session-backfill-gateway.ts	2
 extensions/memory-core/src/session-backfill-lifecycle.ts	2
 extensions/memory-core/src/session-ingestion.ts	1
 extensions/memory-core/src/session-reset-recall-metadata.ts	3
-extensions/memory-core/src/short-term-promotion-memory-write.ts	1
 extensions/memory-core/src/standing-intents-tool.ts	1
 extensions/memory-core/src/tools.ts	2
 extensions/memory-lancedb/doctor-contract-api.ts	1
@@ -1841,7 +1840,7 @@ src/infra/sqlite-wal.ts	3
 src/infra/state-migrations.audit-backup.ts	1
 src/infra/state-migrations.audit-records.ts	4
 src/infra/state-migrations.audit-recovery-protocol.ts	3
-src/infra/state-migrations.channel-pairing.ts	5
+src/infra/state-migrations.channel-pairing.ts	4
 src/infra/state-migrations.config-machine-state.ts	1
 src/infra/state-migrations.cron-run-logs.ts	3
 src/infra/state-migrations.debug-proxy.ts	2
