@@ -4,7 +4,6 @@ import { isDeepStrictEqual } from "node:util";
 import { safeParseJsonRecord } from "@openclaw/normalization-core/json-coercion";
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import { sanitizeForLog } from "../../packages/terminal-core/src/ansi.js";
-import { resolveEffectiveAgentDir } from "../agents/agent-scope-config.js";
 import {
   noteCommittedSharedAuthStoreOwnership,
   SHARED_AUTH_STORE_STATE_KEY,
@@ -28,13 +27,11 @@ import {
   closeAuthProfileReadPool,
   resolveAuthProfileDatabaseOwnerId,
 } from "../agents/auth-profiles/sqlite.js";
-import { resolveLegacyInheritedAuthAgentId } from "../agents/legacy-inherited-auth-dir.js";
 import {
   resolveConfiguredAgentDatabaseTargets,
   selectConfiguredAgentDatabaseOwner,
 } from "../config/sessions/targets.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
-import { normalizeAgentId } from "../routing/session-key.js";
 import {
   AgentDatabaseAdmissionError,
   skipUnownedAgentDatabaseCorruption,
@@ -70,8 +67,11 @@ import {
   recordLegacyMigrationRun,
   recordLegacyMigrationSource,
 } from "./state-migrations.receipts.js";
+import { resolveSharedAuthMigrationSources } from "./state-migrations.shared-auth-store-sources.js";
 import type { SharedAuthStoreMigrationDetection } from "./state-migrations.shared-auth-store.types.js";
 import type { MigrationMessages } from "./state-migrations.types.js";
+
+export { resolveSharedAuthMigrationSources };
 
 const MIGRATION_KIND = "shared-auth-store-state-db";
 const AUTH_JSON_MIGRATION_KIND = "auth-profile-json-to-sqlite-v2";
@@ -479,31 +479,6 @@ async function cleanupSourceRows(params: {
   } catch (error) {
     throw new SharedAuthStoreSourceInspectionError(params.sourcePath, "clean", error);
   }
-}
-
-export function resolveSharedAuthMigrationSources(
-  config: OpenClawConfig | undefined,
-  env: NodeJS.ProcessEnv,
-): [
-  Pick<SharedAuthStoreMigrationDetection, "sourcePath" | "ownerId">,
-  ...Pick<SharedAuthStoreMigrationDetection, "sourcePath" | "ownerId">[],
-] {
-  const main = {
-    sourcePath: path.join(resolveSharedMainAuthAgentDir(env), "openclaw-agent.sqlite"),
-  };
-  const ownerId = config && normalizeAgentId(resolveLegacyInheritedAuthAgentId(config));
-  return !ownerId || ownerId === "main"
-    ? [main]
-    : [
-        main,
-        {
-          ownerId,
-          sourcePath: path.join(
-            resolveEffectiveAgentDir(config, ownerId, { env }),
-            "openclaw-agent.sqlite",
-          ),
-        },
-      ];
 }
 
 function rowsHaveCredentials(rows: AuthRows | undefined): boolean {

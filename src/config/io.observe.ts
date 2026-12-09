@@ -159,14 +159,15 @@ export async function observeConfigSnapshot(
 export type ConfigHealthBaselineCompensation = {
   configPath: string;
   candidate: ConfigHealthFingerprint;
-  previousLastKnownGood: ConfigHealthFingerprint;
+  previousLastKnownGood: ConfigHealthFingerprint | undefined;
   previousSuspiciousSignature: string | null;
 };
 
 export type ConfigHealthBaselineCapture = {
   preserveBaseline: boolean;
   configPath: string;
-  previousLastKnownGood: ConfigHealthFingerprint;
+  previousLastKnownGood: ConfigHealthFingerprint | undefined;
+  comparisonBaseline: ConfigHealthFingerprint | undefined;
   previousSuspiciousSignature: string | null;
 };
 
@@ -203,28 +204,36 @@ export async function captureConfigHealthBaselineForWrite(
   try {
     const store = captureConfigHealthStateStore(deps, configPath);
     const snapshot = await store.read();
-    const entry = readConfigHealthEntry(snapshot.state, configPath);
-    const previousLastKnownGood =
-      entry.lastKnownGood ?? (await readConfigFingerprintForPath(deps, `${configPath}.last-good`));
-    if (!previousLastKnownGood) {
+    if (snapshot.basis === null) {
       return null;
     }
+    const entry = readConfigHealthEntry(snapshot.state, configPath);
+    const previousLastKnownGood =
+      entry.lastKnownGood ??
+      (await readConfigFingerprintForPath(deps, `${configPath}.last-good`)) ??
+      undefined;
+    const comparisonBaseline =
+      previousLastKnownGood ??
+      (await readConfigFingerprintForPath(deps, `${configPath}.bak`)) ??
+      undefined;
     const preserveBaseline =
-      typeof source.raw !== "string" ||
-      (
-        await createConfigObservationCheck(deps, configPath, {
-          ...createObservedFingerprint(source, null),
-          parsed: source.parsed,
-          valid: source.valid,
-          lastKnownGood: previousLastKnownGood,
-          lastObservedSuspiciousSignature: entry.lastObservedSuspiciousSignature,
-        }).async()
-      ).length > 0;
+      typeof source.raw !== "string"
+        ? source.exists
+        : (
+            await createConfigObservationCheck(deps, configPath, {
+              ...createObservedFingerprint(source, null),
+              parsed: source.parsed,
+              valid: source.valid,
+              lastKnownGood: comparisonBaseline,
+              lastObservedSuspiciousSignature: entry.lastObservedSuspiciousSignature,
+            }).async()
+          ).length > 0;
     store.assertCurrent();
     return {
       configPath,
       previousLastKnownGood,
       previousSuspiciousSignature: entry.lastObservedSuspiciousSignature ?? null,
+      comparisonBaseline,
       preserveBaseline,
     };
   } catch (error) {
@@ -258,7 +267,8 @@ export async function advanceConfigHealthBaselineForAcceptedWrite(
       stat,
     });
     if (
-      resolveConfigShapeAnomalies(baseline.previousLastKnownGood, {
+      baseline.comparisonBaseline &&
+      resolveConfigShapeAnomalies(baseline.comparisonBaseline, {
         gatewayMode: current.gatewayMode,
         parsed: params.parsed,
       }).length
@@ -284,13 +294,13 @@ export async function advanceConfigHealthBaselineForAcceptedWrite(
         const persisted = entry.lastKnownGood;
         if (
           persisted &&
-          persisted.hash !== baseline.previousLastKnownGood.hash &&
+          persisted.hash !== baseline.previousLastKnownGood?.hash &&
           persisted.hash !== current.hash
         ) {
           return { status: "applied" };
         }
         if (
-          persisted?.hash === nextBaseline.hash &&
+          persisted?.hash === nextBaseline?.hash &&
           (entry.lastObservedSuspiciousSignature ?? null) === nextSignature
         ) {
           return { status: "applied" };
@@ -334,7 +344,7 @@ export async function restoreConfigHealthBaselineForRolledBackWrite(
           createInheritedConfigAnomalySignature(record.candidate.hash);
         if (
           entry.lastKnownGood?.hash !== record.candidate.hash &&
-          !(entry.lastKnownGood?.hash === record.previousLastKnownGood.hash && inheritedMarker)
+          !(entry.lastKnownGood?.hash === record.previousLastKnownGood?.hash && inheritedMarker)
         ) {
           return { status: "applied" };
         }
