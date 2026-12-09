@@ -7,24 +7,22 @@ import { resolveUpdateRehearsalRoot } from "../infra/update-rehearsal-paths.js";
 import type { RuntimeEnv } from "../runtime.js";
 import type { DoctorMaintenanceParams } from "./doctor-maintenance-types.js";
 import type { preserveDoctorOriginalState } from "./doctor-original-capture.js";
+import type { DoctorOptions } from "./doctor-prompter.js";
 
 export function createDoctorOriginalCaptureHook(
   params: Pick<
     Parameters<typeof preserveDoctorOriginalState>[0],
-    "root" | "writeAuthority" | "fullIntegrityCheck" | "recovery"
+    "root" | "writeAuthority" | "recovery"
   > & {
     runtime: RuntimeEnv;
     rehearsalRoot?: string;
-    json?: boolean;
+    options: Pick<DoctorOptions, "json" | "fullIntegrityCheck" | "skipRecoveryBackups">;
     reportFindings: (findings: readonly HealthFinding[], warnings?: readonly string[]) => void;
   },
 ): NonNullable<DoctorMaintenanceParams["beforeStateMutation"]> {
   return async ({ env, signal }) => {
-    const [{ preserveDoctorOriginalState }, { getOpenClawDatabaseMaintenanceScope }] =
-      await Promise.all([
-        import("./doctor-original-capture.js"),
-        import("../state/openclaw-state-db-async-lifecycle.js"),
-      ]);
+    const { getOpenClawDatabaseMaintenanceScope } =
+      await import("../state/openclaw-state-db-async-lifecycle.js");
     const scope = getOpenClawDatabaseMaintenanceScope();
     if (!scope) {
       throw new Error("Original state capture requires Doctor's admitted maintenance scope.");
@@ -41,7 +39,7 @@ export function createDoctorOriginalCaptureHook(
         }
         const guarded = await guardUpdateDoctorSchemaUpgrade({
           runtime: params.runtime,
-          json: params.json,
+          json: params.options.json,
           preserveSourceArtifacts: params.writeAuthority?.databaseGenerations ? true : undefined,
         });
         scope.assertOwnerCurrent();
@@ -64,6 +62,10 @@ export function createDoctorOriginalCaptureHook(
     signal.throwIfAborted();
     scope.assertOwnerCurrent();
     restorePrivateStateStoreModes(env);
+    if (params.options.skipRecoveryBackups) {
+      return;
+    }
+    const { preserveDoctorOriginalState } = await import("./doctor-original-capture.js");
     const { findings, warnings } = await withDoctorProgress(
       formatDoctorProgressPhase("Preserve original state"),
       () =>
@@ -74,11 +76,11 @@ export function createDoctorOriginalCaptureHook(
             signal,
             assertCurrent: () => scope.assertOwnerCurrent(),
             writeAuthority: params.writeAuthority,
-            fullIntegrityCheck: params.fullIntegrityCheck,
+            fullIntegrityCheck: params.options.fullIntegrityCheck,
             recovery: params.recovery,
           }),
         ),
-      params.json !== true,
+      params.options.json !== true,
     );
     params.reportFindings(findings, warnings);
   };
