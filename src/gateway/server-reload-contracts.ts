@@ -44,6 +44,8 @@ export type GatewayHotReloadPublication = {
   isCurrent: () => boolean;
   hasNewerSourceObservation?: () => boolean;
   checkpoint?: () => Promise<void>;
+  /** Aborts once a newer config source supersedes this publication. */
+  supersededSignal?: AbortSignal;
   assertInvokerOwned?: () => void;
   sourceConfig: OpenClawConfig;
   prepareRestartRuntimeConfig?: () => Promise<OpenClawConfig>;
