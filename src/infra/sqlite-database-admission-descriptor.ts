@@ -2,6 +2,10 @@ import fs, { type BigIntStats } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { threadId } from "node:worker_threads";
 import { createDeferredCore } from "../shared/deferred.js";
+import {
+  getDeletedAgentDatabaseOwner,
+  isDeletedAgentDatabasePath,
+} from "./agent-database-readers.js";
 import { hasErrnoCode } from "./errno.js";
 import { runWithMainThreadTask } from "./main-thread-stall.js";
 import {
@@ -63,6 +67,7 @@ export function createSqliteDatabaseDescriptorOwner(
     expectedIdentity?: DatabaseFileIdentity;
     observedLocation?: SqliteDatabaseAdmissionLocation;
     retainAcquisition?(completion: Promise<void>): void;
+    retiredAgentCustody?: { agentId: string; assertCurrent(): void };
     create?: {
       authorize(canonicalPath: string): void | Promise<void>;
       created?(identity: DatabasePathIdentity): void;
@@ -129,6 +134,13 @@ export function createSqliteDatabaseDescriptorOwner(
         params.assertCurrent();
         return observed;
       }
+      const retiredAgentId = privateStaging ? undefined : getDeletedAgentDatabaseOwner(filename);
+      const retiredAgentCustody =
+        retiredAgentId === undefined ? undefined : params.retiredAgentCustody;
+      if (retiredAgentId !== undefined && retiredAgentCustody?.agentId !== retiredAgentId) {
+        return undefined;
+      }
+      retiredAgentCustody?.assertCurrent();
       const custody = exists ? state.registry.getDescriptorCustody(key) : undefined;
       if (custody) {
         assertDatabaseFileIdentity(custody.file, observed);
@@ -212,6 +224,10 @@ export function createSqliteDatabaseDescriptorOwner(
           }
         }
         params.assertCurrent();
+        retiredAgentCustody?.assertCurrent();
+        if (!privateStaging && getDeletedAgentDatabaseOwner(filename) !== retiredAgentId) {
+          return undefined;
+        }
         const record = state.registry.retainDescriptor(physical.canonicalPath, descriptor, opened);
         rollbackDescriptor = undefined;
         state.registry.observeLocation(filename, record.identity);
@@ -303,6 +319,10 @@ export function createSqliteDatabaseDescriptorOwner(
     try {
       let retained = state.registry.forLocation(location);
       if (!retained) {
+        // A lookup cannot pin a detached agent's descriptor before its roster re-admits it.
+        if (isDeletedAgentDatabasePath(resolveSqliteDatabaseFilePath(location))) {
+          return undefined;
+        }
         let physicalIdentity = observedIdentity;
         if (physicalIdentity === undefined && threadId !== 0) {
           const observed = fs.statSync(location, { bigint: true });
