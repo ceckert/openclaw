@@ -269,7 +269,7 @@ describe("Mattermost registered message reads", () => {
       { allowOtherChannel: false },
       OTHER,
       "Mattermost read target channel is not allowed",
-      [metadataPath],
+      [],
     ));
 
   it.each<Revocation>([
