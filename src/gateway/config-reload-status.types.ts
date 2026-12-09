@@ -1,6 +1,6 @@
 export type GatewayHotReloadStatus = "active" | "disabled";
 
-type GatewayHotReloadApplicationStatus = "applied" | "applied-restart-required";
+type GatewayHotReloadApplicationStatus = "applied" | "applied-restart-required" | "superseded";
 
 export type GatewayHotReloadApplication =
   | GatewayHotReloadApplicationStatus
