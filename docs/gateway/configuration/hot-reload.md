@@ -97,6 +97,7 @@ Changes to `gateway.reload` and `gateway.remote` don't trigger a restart either.
 - Changes to `channels.defaults`, `channels.modelByChannel`, `commands`, `accessGroups`, `tts`, `surfaces`, `acp.stream`, `diagnostics.flags`, and `agents.defaults.mediaMaxMb` refresh loaded channels. Discord reads `channels.modelByChannel` for each turn and does not reconnect.
 - [Inbound debounce settings](/concepts/messages#inbound-debouncing) apply to the next inbound message. `messages.ackReactionScope` applies to later turns without reconnecting Discord, Matrix, Signal, Slack, Telegram, or WhatsApp.
 - Manually stopped accounts stay stopped until you start them.
+- On channels with account-scoped reloads, removing a named account stops it and clears its runtime state without waiting for unrelated requests. Sibling accounts stay connected. Changing shared settings or `accounts.default` reloads the whole channel.
 - While a channel or plugin reloads, its webhook routes return `503` with `Retry-After: 1`. Senders must retry.
 
 ### Models, agents, and sessions
