@@ -17,6 +17,10 @@ export type GatewayCronServiceContract = CronServiceContract & {
   recordReview(id: string, review: NonNullable<CronStoredJob["state"]["review"]>): Promise<void>;
   prepareStoreKey?(): Promise<string>;
   getStoreKey?(): string;
+  migration(
+    request: import("../cron/migration.types.js").CronMigrationRequest,
+    assertCurrent?: () => void,
+  ): Promise<import("../cron/migration.types.js").CronMigrationResult>;
   quiesceJobs(
     jobs: readonly { id: string; revision: string }[],
     commitGuard: (cancel: () => void) => void | Promise<void>,
