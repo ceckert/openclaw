@@ -1,4 +1,5 @@
 import type { CronEventRunOptions } from "./event-source.js";
+import type { CronMigrationRequest } from "./migration.types.js";
 import type {
   CronServiceContract,
   CronServiceRunOptions,
@@ -6,6 +7,7 @@ import type {
 } from "./service-contract.js";
 import { acceptsCronScriptPayload } from "./service/jobs.js";
 import type { CronListPageOptions } from "./service/list-page-types.js";
+import { migrateCronAgents } from "./service/migration.js";
 import {
   countOpenClawIdJobs,
   matchesOpenClawIdJob,
@@ -172,6 +174,10 @@ export class CronService implements CronServiceContract {
 
   async reauthorizeOpenClawIdJobs(jobs: CronReauthorization[], assertCurrent: () => void) {
     return reauthorizeOpenClawIdJobs(this.state, jobs, assertCurrent);
+  }
+
+  async migration(request: CronMigrationRequest, assertCurrent?: () => void) {
+    return await migrateCronAgents(this.state, request, assertCurrent);
   }
 
   async quiesceJobs(
