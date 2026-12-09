@@ -392,6 +392,12 @@ Keep SQLite-specific constructs in SQLite-only owners. For example, Knowledge's
 `extensions/knowledge/src/retrieval.ts` uses FTS5 for a rebuildable keyword index
 in each Knowledge store's own `state.sqlite`, outside the selected Gateway engine.
 
+The reviewed Octogee predecessor import reads explicit `rowid`
+sites inside `src/cron/store/migration-legacy.ts#migrateLegacyCronMigrationCustody`.
+Doctor's verified backup and transaction own those historical reads; runtime
+scheduler custody uses native retained KV. Decimal physical identities bind the
+unchanged source rows, while relative ordinals preserve transition order in KV.
+
 <a id="experimental-postgresql-engine-workboard-pilot" />
 
 ### PostgreSQL engine
