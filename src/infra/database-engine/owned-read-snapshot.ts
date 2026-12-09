@@ -1,5 +1,5 @@
 import {
-  commitPostgresReadSnapshot,
+  beginPostgresReadOnlyTransaction,
   runPostgresReadSnapshotSync,
 } from "../postgres-sync/transaction.js";
 import { isPostgresSqlConnection, type EngineConnection } from "../sql-connection.js";
@@ -18,14 +18,8 @@ export function runOwnedReadSnapshotSync<T>(
 }
 
 export function beginOwnedReadSnapshot(db: EngineConnection) {
-  const snapshot = beginEngineStoreReadSnapshot(db);
-  return {
-    close(success: boolean) {
-      if (success && isPostgresSqlConnection(db) && db.isTransaction) {
-        commitPostgresReadSnapshot(db);
-      } else {
-        snapshot.close();
-      }
-    },
-  };
+  if (isPostgresSqlConnection(db)) {
+    return { close: beginPostgresReadOnlyTransaction(db) };
+  }
+  return beginEngineStoreReadSnapshot(db);
 }
