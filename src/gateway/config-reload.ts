@@ -37,6 +37,7 @@ import {
   runOutsidePluginLifecycleLease,
   withPluginLifecycleLeaseAsync,
 } from "../plugins/plugin-lifecycle-lease.js";
+import { createGatewayReloadWaiters } from "../process/gateway-work-admission.js";
 import { OpenClawStateLeaseAcquisitionError } from "../state/openclaw-state-lease-error.js";
 import { createConfigAppliedRevisionTracker } from "./config-applied-revision.js";
 import { diffConfigPaths, diffGatewayConfigPaths } from "./config-diff.js";
@@ -66,14 +67,22 @@ import type {
   GatewayHotReloadApplication,
 } from "./config-reload-status.types.js";
 import {
+  assertReloadApplicationSettled,
+  createReloadSupersessionTracker,
+  createReloadRestartPreparation,
+  type ReloadTransactionSupersession,
+} from "./config-reload-supersession.js";
+import {
   prepareConfigReloadTarget,
   resolveConfigReloadDelta,
   settleIndependentConfigApplications,
 } from "./config-reload-target.js";
 import type {
   GatewayConfigReloadTransactionOwnership,
+  ApplySnapshotOptions,
   GatewayConfigReloaderOptions,
   GatewayConfigReloadCandidate,
+  GatewaySourceOnlyConfigSnapshot,
   PluginInstallRecords,
   VerifiedSshDestinations,
 } from "./config-reload.types.js";
@@ -171,45 +180,18 @@ export function startGatewayConfigReloader(
     wakeStartup = undefined;
   };
   const lifecycle = new AbortController();
-  const withRestartPreparation = <T>(
-    ownership: GatewayConfigReloadTransactionOwnership,
-    checkpointOwned: (assertOwned: () => void) => Promise<void>,
-    run: (ownership: GatewayConfigReloadTransactionOwnership) => Promise<T>,
-  ): Promise<T> =>
-    runOutsidePluginLifecycleLease(() =>
-      withPluginLifecycleLeaseAsync(
-        { signal: lifecycle.signal, processBound: true },
-        async (lease) => {
-          const current = {
-            ...ownership,
-            assertInvokerOwned: () => lease.assertCurrent(),
-            checkpoint: async () => {
-              await lease.assertOwned();
-              await checkpointOwned(() => lease.assertCurrent());
-            },
-          };
-          await current.checkpoint();
-          return run(current);
-        },
-      ),
-    );
+  const withRestartPreparation = createReloadRestartPreparation(lifecycle.signal);
   let watcherReload: Promise<void> | undefined;
   const activeReloads = new Set<Promise<unknown>>();
   let pluginOperationTail: Promise<unknown> = Promise.resolve();
   let missingConfigRetries = 0;
+  const supersession = createReloadSupersessionTracker();
   let pendingInProcessConfig: GatewayConfigReloadCandidate | null = null;
   let activeConfigCandidate: GatewayConfigReloadCandidate | null = null;
   let retryCandidate: GatewayConfigReloadCandidate | null = null;
   let acceptedSourceSnapshot: ConfigFileSnapshot | undefined;
-  let lastSourceOnly:
-    | {
-        hash: string | null;
-        config: OpenClawConfig;
-        sourceConfig: OpenClawConfig;
-        reapplyRuntimeOverlays: GatewayConfigReloadTransactionOwnership["reapplyRuntimeOverlays"];
-        runtimeRefresh?: RuntimeConfigSnapshotRefreshOptions;
-      }
-    | undefined;
+  const waiters = createGatewayReloadWaiters();
+  let lastSourceOnly: GatewaySourceOnlyConfigSnapshot | undefined;
 
   const assertSourceLive = () => {
     if (stopped) {
@@ -302,19 +284,26 @@ export function startGatewayConfigReloader(
     );
   };
 
-  const applySnapshot = async (
+  const applySnapshot = (
     sourceSnapshot: ConfigFileSnapshot,
-    candidate: GatewayConfigReloadCandidate | null,
+    candidate?: GatewayConfigReloadCandidate | null,
+    initialEpoch = source.observation.revision,
+    options: ApplySnapshotOptions = {},
+  ) =>
+    supersession.run(lifecycle.signal, (transaction) =>
+      applySnapshotTransaction(sourceSnapshot, candidate, initialEpoch, options, transaction),
+    );
+
+  const applySnapshotTransaction = async (
+    sourceSnapshot: ConfigFileSnapshot,
+    candidate: GatewayConfigReloadCandidate | null | undefined,
     initialEpoch: number,
     {
       pluginLifecycle,
       onRuntimeCommitted,
       assertInvokerOwned: pluginInvokerGuard,
-    }: {
-      pluginLifecycle?: GatewayReloadPlan["pluginLifecycle"];
-      onRuntimeCommitted?: () => void;
-      assertInvokerOwned?: () => void;
-    },
+    }: ApplySnapshotOptions,
+    transaction: ReloadTransactionSupersession,
   ) => {
     const carriedSshWrites = candidate?.carriedSshWrites;
     const authoredSource = sourceSnapshot.authoredConfig ?? coerceConfig(sourceSnapshot.parsed);
@@ -392,6 +381,8 @@ export function startGatewayConfigReloader(
     const assertCurrent = () => assertPublication(assertInvokerOwned);
     const checkpointOwned = async (assertOwned: () => void) => assertPublication(assertOwned);
     const checkpoint = () => checkpointOwned(assertInvokerOwned);
+    transaction.arm(() => stopped || source.observation.writerRevision > initialEpoch);
+    const supersededSignal = transaction.signal;
     const completeApplication = (runtime?: PluginRuntimeApplication) => {
       if (isCurrent() && source.observation.revision === initialEpoch) {
         clearReloadTimer();
@@ -479,6 +470,7 @@ export function startGatewayConfigReloader(
       isCurrent,
       hasNewerSourceObservation: () => source.observation.revision > initialEpoch,
       checkpoint,
+      supersededSignal,
       withRestartPreparation: (run) => withRestartPreparation(ownership, checkpointOwned, run),
       assertInvokerOwned,
       reapplyRuntimeOverlays: preparedCandidate?.reapplyRuntimeOverlays ?? ((config) => config),
@@ -549,7 +541,9 @@ export function startGatewayConfigReloader(
         nextCompareConfig,
         listConfigReloadRefinementPrefixes(),
       ).changedPaths.length === 0;
-    const unchanged = (changedPaths.length === 0 || revertsDeferredRestart) && !pluginLifecycle;
+    const unchanged =
+      ((changedPaths.length === 0 && !opts.hasDeferredHotReload?.()) || revertsDeferredRestart) &&
+      !pluginLifecycle;
     const runtimeConfig = unchanged && !revertsDeferredRestart ? currentConfig : nextConfig;
     const publishSource =
       unchanged && opts.onEffectiveConfigUnchanged
@@ -600,6 +594,7 @@ export function startGatewayConfigReloader(
           },
         );
         await checkpoint();
+        assertCurrent();
         if (!publishedSource) {
           await publishSource?.();
         }
@@ -755,6 +750,7 @@ export function startGatewayConfigReloader(
       }
       throw error;
     }
+    assertReloadApplicationSettled(applicationStatus);
     await checkpoint();
     await appliedRevision.apply(plan, nextConfig, nextConfigRevisionHash);
     const runtime =
@@ -789,12 +785,17 @@ export function startGatewayConfigReloader(
     return completeApplication(runtime);
   };
 
+  const runWithWaitingWriters = <T>(
+    run: () => Promise<T>,
+    candidate?: GatewayConfigReloadCandidate | null,
+  ) => waiters.run(() => runWithCandidateWaitingRoots(run, candidate));
+
   const runAcceptedTransaction = async (
     run: () => Promise<void>,
     candidate?: GatewayConfigReloadCandidate,
   ) => {
     const runTransaction = opts.runTransaction;
-    const transaction = () => runWithCandidateWaitingRoots(run, candidate);
+    const transaction = () => runWithWaitingWriters(run, candidate);
     await runOutsideSetupCredentialAccess(() =>
       runTransaction ? runTransaction(transaction) : transaction(),
     );
@@ -1217,7 +1218,7 @@ export function startGatewayConfigReloader(
         }
         retryCandidate = null;
         activeConfigCandidate = candidate;
-        const applied = await runWithCandidateWaitingRoots(
+        const applied = await runWithWaitingWriters(
           () =>
             applySnapshot(snapshot, candidate, epoch, {
               pluginLifecycle: {
@@ -1323,12 +1324,17 @@ export function startGatewayConfigReloader(
     },
     onObserved: (observation) => {
       opts.onConfigCandidateObserved?.();
+      supersession.observe();
       const event = observation.write;
       if (!event) {
         schedule(activeConfigCandidate ? 0 : undefined);
         return;
       }
-      const application = getRuntimeConfigWriteApplication(event)?.claim();
+      const receipt = getRuntimeConfigWriteApplication(event);
+      const application = receipt?.claim();
+      if (receipt && application?.runTransaction) {
+        waiters.track(receipt.result);
+      }
       if (application && event.runtimeRefresh?.verifiedSshDestinations) {
         application.verifiedSshDestinations = event.runtimeRefresh.verifiedSshDestinations;
       }
