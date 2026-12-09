@@ -207,6 +207,7 @@ export type RealtimeVoiceProviderCapabilities = {
   supportsBrowserSession?: boolean;
   supportsBargeIn?: boolean;
   handlesInputAudioBargeIn?: boolean;
+  handlesAgentConsult?: boolean;
   supportsToolCalls?: boolean;
   supportsActivationNameGating?: boolean;
   supportsVideoFrames?: boolean;
@@ -217,6 +218,20 @@ export type RealtimeVoiceAgentConsultRunner = (params: {
   prompt: string;
   signal?: AbortSignal;
 }) => Promise<{ text: string }>;
+
+export type RealtimeVoiceGatewayRelayConnection = {
+  url: string;
+  headers: Record<string, string>;
+  maxPayloadBytes?: number;
+};
+
+export type RealtimeVoiceGatewayRelayTransport = (request: {
+  providerId: string;
+  agentId: string;
+  model: string;
+  url: string;
+  signal: AbortSignal;
+}) => RealtimeVoiceGatewayRelayConnection | Promise<RealtimeVoiceGatewayRelayConnection>;
 
 export type RealtimeVoiceGatewayControl = Omit<
   RealtimeVoiceBridgeCallbacks,
