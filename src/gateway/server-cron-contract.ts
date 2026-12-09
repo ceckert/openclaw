@@ -9,6 +9,10 @@ export type GatewayCronServiceContract = CronServiceContract & {
   getLoadedJobs(): readonly CronStoredJob[] | undefined;
   acceptsScriptPayload(job: CronStoredJob, script: string): boolean;
   getStoreKey?(): string;
+  migration(
+    request: import("../cron/migration.types.js").CronMigrationRequest,
+    assertCurrent?: () => void,
+  ): Promise<import("../cron/migration.types.js").CronMigrationResult>;
   quiesceJobs(
     jobs: readonly { id: string; revision: string }[],
     commitGuard: (cancel: () => void) => void | Promise<void>,
