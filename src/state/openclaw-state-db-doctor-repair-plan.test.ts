@@ -3,6 +3,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useAutoCleanupTempDirTracker } from "../../test/helpers/temp-dir.js";
+import { LEGACY_CRON_MIGRATION_SCHEMA_SQL } from "../cron/store/migration-legacy.js";
 import { OLDER_OPERATOR_APPROVAL_SCHEMA_SQL } from "../gateway/operator-approval-store.older-reader.test-support.js";
 import { resolveClientCredentialStorePath } from "../infra/client-credential-paths.js";
 import { corruptSqliteIndexKey } from "../infra/sqlite-index-corruption.test-support.js";
@@ -185,6 +186,19 @@ async function expectConditionDrivesRepair(params: {
 }
 
 describe("planOpenClawStateDatabaseDoctorRepair", () => {
+  it("sends retained cron tables to the offline repair owner for conversion and verification", async () => {
+    const { env, gateway } = await healthyStore();
+    gateway.exec(LEGACY_CRON_MIGRATION_SCHEMA_SQL);
+    const before = snapshotStores(env);
+    expect((await plan(env)).conditions["retained-cron-custody"]).toBe("work");
+    expect(snapshotStores(env)).toEqual(before);
+
+    const repaired = await prepareOpenClawStateDatabaseSchema({ env }, "doctor");
+    expect(repaired.warnings).toEqual([]);
+    expect(repaired.changes).toContain("Preserved retained cron custody in native plugin state");
+    expect((await plan(env)).conditions["retained-cron-custody"]).toBe("work");
+  });
+
   it("answers none on a healthy store, and Doctor then leaves every store untouched", async () => {
     const { env } = await healthyStore();
     const copies = [
