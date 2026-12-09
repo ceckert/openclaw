@@ -245,6 +245,19 @@ Register each capability inside `register(api)` alongside your existing
     - `createRealtimeVoiceBridgeSession` forwards the host's `runAgentConsult`, bound to the current connection. A rejection
       named `AbortError` is cancellation, not a failed task. `TimeoutError` is a failure.
 
+    An admitted host can supply a call-bound `gatewayRelayTransport` callback
+    when provider credentials and billing belong to an authenticated broker.
+    The callback receives the provider, agent, model, original transport URL and
+    cancellation signal, never provider credentials. It returns a WebSocket
+    URL, broker headers and an optional lower message-size limit. Providers keep
+    their media worker, protocol, consultation and cancellation owners; a broker
+    is not another voice engine. The host fences retained callbacks after closure
+    and rechecks ownership after asynchronous connection preparation.
+    OpenAI supports this route for agent-owned GPT-Live API relays, not browser
+    sessions, GA Realtime or ChatGPT subscription transports. Unsupported launches
+    refuse before resolving credentials or opening a connection; they do not fall
+    back to a direct provider connection.
+
     Gateway-relay clients can pass `disposition` to `talk.session.close`: `"detach"` (the default) keeps accepted agent work,
     and `"abort"` cancels it. Check the `talk-session-close-disposition` capability first; older Gateways reject the field and
     always abort.
