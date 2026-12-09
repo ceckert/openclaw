@@ -133,7 +133,9 @@ export type Row = Pick<GatewaySessionRow, "hasMessages"> & {
   };
 };
 
-export type FactsChange = { kind: "reset" } | { kind: "row"; key: string };
+export type FactsChange = ({ kind: "reset" } | { kind: "row"; key: string }) & {
+  membershipChanged?: true;
+};
 
 export type SelectionChange =
   | { kind: "reset" }

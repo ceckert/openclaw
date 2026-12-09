@@ -30,6 +30,7 @@ import {
   shouldRetainMattermostSenderHistory,
 } from "./monitor-auth.js";
 import { buildMattermostEventPlan } from "./monitor-event-plan.js";
+import { createMattermostMessageFeedback } from "./monitor-feedback.js";
 import {
   matchesMattermostBotMention,
   normalizeMention,
@@ -40,11 +41,13 @@ import { resolveOncharPrefixes, stripOncharPrefix } from "./monitor-onchar.js";
 import {
   formatMattermostInboundMediaText,
   formatMattermostPendingMediaText,
+  type MattermostMediaInfo,
 } from "./monitor-resources.js";
 import { createMattermostThreadBackfill } from "./monitor-thread-backfill.js";
 import { dispatchMattermostInboundTurn } from "./monitor-turn.js";
 import type { MattermostMonitorContext } from "./monitor-types.js";
 import type { MattermostEventPayload } from "./monitor-websocket.js";
+import { resolveMattermostPreflightAudioTranscript } from "./preflight-audio.js";
 import {
   DEFAULT_GROUP_HISTORY_LIMIT,
   createChannelHistoryWindow,
@@ -289,7 +292,7 @@ export function createMattermostPostHandler(
     }
 
     const mentionRegexes = core.channel.mentions.buildMentionRegexes(cfg, route.agentId);
-    const wasMentioned =
+    let wasMentioned =
       kind !== "direct" &&
       (matchesMattermostBotMention(rawText, botUsername) ||
         core.channel.mentions.matchesMentionPatterns(rawText, mentionRegexes));
@@ -317,6 +320,33 @@ export function createMattermostPostHandler(
         groupId: channelId,
         requireMentionOverride: account.requireMention,
       });
+    // A voice message in a mention-gated channel has no text to match. Download it
+    // early and let a spoken mention admit the post, as Discord and Slack do.
+    let preflightMedia: MattermostMediaInfo[] | undefined;
+    if (
+      kind !== "direct" &&
+      shouldRequireMention &&
+      !wasMentioned &&
+      !rawText &&
+      fileIds.length > 0 &&
+      mentionRegexes.length > 0
+    ) {
+      preflightMedia = await resolveMattermostMedia(fileIds);
+      const transcript = await resolveMattermostPreflightAudioTranscript({
+        media: preflightMedia,
+        cfg,
+        accountId: account.accountId,
+        originatingTo: eventPlan.to,
+        sessionKey,
+        messageThreadId: effectiveReplyToId,
+      });
+      if (transcript && core.channel.mentions.matchesMentionPatterns(transcript, mentionRegexes)) {
+        wasMentioned = true;
+        monitor.logVerboseMessage(
+          `mattermost: audio transcript mentioned the bot channel=${channelId} post=${post.id}`,
+        );
+      }
+    }
     const requireMentionInBotThreads =
       groups?.[channelId]?.requireMentionInBotThreads ??
       groups?.["*"]?.requireMentionInBotThreads ??
@@ -409,7 +439,7 @@ export function createMattermostPostHandler(
       return;
     }
 
-    const mediaList = await resolveMattermostMedia(fileIds);
+    const mediaList = preflightMedia ?? (await resolveMattermostMedia(fileIds));
     const bodySource = oncharTriggered ? oncharResult.stripped : rawText;
     const formatBodyText = (body: string) =>
       normalizeMention(
@@ -575,11 +605,22 @@ export function createMattermostPostHandler(
         }
       : undefined;
 
+    const feedback = createMattermostMessageFeedback({
+      monitor,
+      agentId: route.agentId,
+      postId: post.id,
+      kind,
+      canDetectMention,
+      effectiveWasMentioned: mentionDecision.effectiveWasMentioned,
+      shouldBypassMention,
+    });
+
     await dispatchMattermostInboundTurn(monitor, {
       post,
       rawText,
       ctxPayload,
       eventPlan,
+      feedback,
       historyKey,
       historyLimit,
       channelHistories,
