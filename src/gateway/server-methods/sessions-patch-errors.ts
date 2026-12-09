@@ -8,7 +8,7 @@ import { SESSION_LIFECYCLE_CHANGED_ERROR_REASON } from "../../config/sessions/li
 import { ARCHIVE_UNDO_CHANGED } from "../../config/sessions/session-archive-undo.js";
 import { SqliteSessionMutationConflictError } from "../../config/sessions/session-mutation-conflict-error.js";
 import { formatErrorMessage } from "../../infra/errors.js";
-import { AgentDeletionPendingError } from "../../sessions/session-agent-work-admission.js";
+import { AgentDeletionPendingError } from "../../sessions/session-agent-work-admission-error.js";
 import { ModelAccountConnectAuthorityError } from "../model-account-connect-errors.js";
 import { SessionMutationAuthorizationChangedError } from "../session-sharing.js";
 import { workerCapacityErrorShape } from "../worker-overload-error.js";
