@@ -22,6 +22,7 @@ import {
 } from "../config/config.js";
 import { resolveAgentModelPrimaryValue } from "../config/model-input.js";
 import { registerSessionMaintenancePreserveKeysProvider } from "../config/sessions/store-maintenance-preserve.js";
+import { captureDeletedAgentDatabaseFences } from "../infra/agent-database-readers.js";
 import { acquireGatewayLock } from "../infra/gateway-lock.js";
 import type { GatewayScheduler } from "../infra/gateway-scheduler.js";
 import { resolveRuntimeWorkerArgv, resolveRuntimeWorkerUrl } from "../infra/runtime-worker-url.js";
@@ -433,60 +434,140 @@ it("publishes overlapping mutations from two operators", async ({ signal }) => {
   expect(recoveryRestart).not.toHaveBeenCalled();
 });
 
-it("repeats a completed keep-files deletion as a no-op and later deletes its recorded files", async () => {
-  const id = "repeat-keep-files";
-  const peer = `${id}-peer`;
-  const workspace = path.join(state.home, id);
-  for (const name of [id, peer]) {
-    await matches(rpc("agents.create", { name, workspace: path.join(state.home, name) }), {
-      agentId: name,
+it.each(["keep-files deletion", "detach"] as const)(
+  "explicitly deletes a retired agent's recorded files after %s",
+  async (removal) => {
+    const id = removal === "detach" ? "repeat-detach" : "repeat-keep-files";
+    const peer = `${id}-peer`;
+    const workspace = path.join(state.home, id);
+    for (const name of [id, peer]) {
+      await matches(rpc("agents.create", { name, workspace: path.join(state.home, name) }), {
+        agentId: name,
+      });
+    }
+    const peerKey = `agent:${peer}:chat`;
+    await matches(rpc("sessions.create", { agentId: peer, key: peerKey }), { key: peerKey });
+    const keepFiles = { agentId: id, deleteFiles: false };
+    const remove = () =>
+      removal === "detach"
+        ? rpc("agents.detach", { agentId: id })
+        : rpc("agents.delete", keepFiles);
+    await matches(remove(), { ok: true, agentId: id });
+    const journal = await readAgentDeletionJournalAsync(id);
+    expect(journal).toMatchObject({
+      deleteFiles: false,
+      cleanupCompleted: true,
+      workspaceDir: workspace,
     });
-  }
-  const peerKey = `agent:${peer}:chat`;
-  await matches(rpc("sessions.create", { agentId: peer, key: peerKey }), { key: peerKey });
-  const keepFiles = { agentId: id, deleteFiles: false };
-  await matches(rpc("agents.delete", keepFiles), { ok: true, agentId: id });
-  const journal = await readAgentDeletionJournalAsync(id);
-  expect(journal).toMatchObject({
-    deleteFiles: false,
-    cleanupCompleted: true,
-    workspaceDir: workspace,
-  });
-  assert.isDefined(journal);
-  const registered = await readRegisteredAgentDatabasePaths(id);
-  expect(registered).not.toHaveLength(0);
-  // The path a fresh journal would resolve for the id once config no longer names it.
-  const defaultWorkspaceFile = path.join(state.stateDir, `workspace-${id}`, "keep.txt");
-  await fs.mkdir(path.dirname(defaultWorkspaceFile), { recursive: true });
-  await fs.writeFile(defaultWorkspaceFile, "keep");
+    assert.isDefined(journal);
+    const registered = await readRegisteredAgentDatabasePaths(id);
+    expect(registered).not.toHaveLength(0);
+    // The path a fresh journal would resolve for the id once config no longer names it.
+    const defaultWorkspaceFile = path.join(state.stateDir, `workspace-${id}`, "keep.txt");
+    await fs.mkdir(path.dirname(defaultWorkspaceFile), { recursive: true });
+    await fs.writeFile(defaultWorkspaceFile, "keep");
 
-  for (let repeat = 0; repeat < 2; repeat += 1) {
-    await matches(rpc("agents.delete", keepFiles), {
+    for (let repeat = 0; repeat < 2; repeat += 1) {
+      if (removal === "detach") {
+        await expect(remove()).rejects.toThrow(`agent "${id}" not found`);
+      } else {
+        await matches(remove(), { ok: true, agentId: id, removed: [], failed: [] });
+      }
+    }
+    await Promise.all([workspace, journal.agentDir].map((kept) => fs.access(kept)));
+    expect(await readAgentDeletionJournalAsync(id)).toEqual(journal);
+    expect(await readRegisteredAgentDatabasePaths(id)).toEqual(registered);
+    expect(getRuntimeConfig().agents?.entries?.[peer]).toBeDefined();
+    await matches(rpc("sessions.list", { agentId: peer }), {
+      sessions: expect.arrayContaining([expect.objectContaining({ key: peerKey })]),
+    });
+
+    // Deleting with files later removes the recorded workspace, not the default path.
+    await matches(rpc("agents.delete", { agentId: id, deleteFiles: true }), {
       ok: true,
       agentId: id,
-      removed: [],
       failed: [],
+      removed: expect.arrayContaining([{ path: workspace, method: "trash" }]),
     });
-  }
-  await Promise.all([workspace, journal.agentDir].map((kept) => fs.access(kept)));
-  expect(await readAgentDeletionJournalAsync(id)).toEqual(journal);
-  expect(await readRegisteredAgentDatabasePaths(id)).toEqual(registered);
-  expect(getRuntimeConfig().agents?.entries?.[peer]).toBeDefined();
-  await matches(rpc("sessions.list", { agentId: peer }), {
-    sessions: expect.arrayContaining([expect.objectContaining({ key: peerKey })]),
+    await expect(fs.access(workspace)).rejects.toThrow();
+    expect(await readRegisteredAgentDatabasePaths(id)).toEqual([]);
+    expect(await fs.readFile(defaultWorkspaceFile, "utf8")).toBe("keep");
+    await fs.access(path.join(state.home, peer));
+    expect(recoveryRestart).not.toHaveBeenCalled();
+  },
+);
+
+it("waits for reader revival and tombstone settlement before notifying reload for a returning detached agent", async ({
+  signal,
+}) => {
+  const id = "returning-detached-agent";
+  const workspace = path.join(state.home, id);
+  await matches(rpc("agents.create", { name: id, workspace }), { agentId: id });
+  await matches(rpc("sessions.create", { agentId: id, key: `agent:${id}:chat` }), {
+    key: `agent:${id}:chat`,
+  });
+  await matches(rpc("agents.detach", { agentId: id }), { ok: true, agentId: id });
+  expect(captureDeletedAgentDatabaseFences().some(([, fencedId]) => fencedId === id)).toBe(true);
+
+  const previousRevive = revivalSpy?.getMockImplementation();
+  const reviveEntered = createDeferred();
+  const releaseRevive = createDeferred();
+  let configWriteNotifiedBeforeRevival = false;
+  let fencedAtConfigWrite: boolean | undefined;
+  let tombstonePresentAtRevivalEntry: boolean | undefined;
+  let tombstonePresentAtConfigWrite: boolean | undefined;
+  const unsubscribe = registerConfigWriteListener((event) => {
+    if (!event.sourceConfig.agents?.entries?.[id]) {
+      return;
+    }
+    if (tombstonePresentAtRevivalEntry === undefined) {
+      configWriteNotifiedBeforeRevival = true;
+    }
+    fencedAtConfigWrite = captureDeletedAgentDatabaseFences().some(
+      ([, fencedId]) => fencedId === id,
+    );
+  });
+  revivalSpy?.mockImplementation(async (agentIds, warn) => {
+    if (agentIds.length === 1 && agentIds[0] === id) {
+      tombstonePresentAtRevivalEntry = Boolean(await readAgentDeletionJournalAsync(id));
+      reviveEntered.resolve();
+      await releaseRevive.promise;
+    }
+    if (previousRevive) {
+      await previousRevive(agentIds, warn);
+    }
   });
 
-  // Deleting with files later removes the recorded workspace, not the default path.
-  await matches(rpc("agents.delete", { agentId: id, deleteFiles: true }), {
-    ok: true,
-    agentId: id,
-    failed: [],
-    removed: expect.arrayContaining([{ path: workspace, method: "trash" }]),
+  const recreate = rpc("agents.create", { name: id, workspace });
+  try {
+    await withinTest(
+      awaitGateBeforeSettlement(
+        reviveEntered.promise,
+        recreate,
+        "Returning agent did not reach reader revival",
+      ),
+      signal,
+    );
+    expect(tombstonePresentAtRevivalEntry).toBe(true);
+    expect(configWriteNotifiedBeforeRevival).toBe(false);
+    expect(fencedAtConfigWrite).toBeUndefined();
+    releaseRevive.resolve();
+    await matches(withinTest(recreate, signal), { agentId: id });
+    tombstonePresentAtConfigWrite = Boolean(await readAgentDeletionJournalAsync(id));
+  } finally {
+    unsubscribe();
+    releaseRevive.resolve();
+    if (previousRevive) {
+      revivalSpy?.mockImplementation(previousRevive);
+    }
+  }
+  expect(configWriteNotifiedBeforeRevival).toBe(false);
+  expect(fencedAtConfigWrite).toBe(false);
+  expect(tombstonePresentAtConfigWrite).toBe(false);
+  await matches(rpc("agents.list", {}), roster({ id }));
+  await matches(rpc("sessions.list", { agentId: id }), {
+    sessions: expect.arrayContaining([expect.objectContaining({ key: `agent:${id}:chat` })]),
   });
-  await expect(fs.access(workspace)).rejects.toThrow();
-  expect(await readRegisteredAgentDatabasePaths(id)).toEqual([]);
-  expect(await fs.readFile(defaultWorkspaceFile, "utf8")).toBe("keep");
-  await fs.access(path.join(state.home, peer));
   expect(recoveryRestart).not.toHaveBeenCalled();
 });
 
