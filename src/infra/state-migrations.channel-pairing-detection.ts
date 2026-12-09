@@ -4,6 +4,7 @@ import { normalizeUniqueStringEntries } from "@openclaw/normalization-core/strin
 import { CHANNEL_IDS } from "../channels/ids.js";
 import { resolveAllowFromAccountId } from "../pairing/pairing-store-keys.js";
 import { DEFAULT_ACCOUNT_ID } from "../routing/session-key.js";
+import { hasErrnoCode } from "./errno.js";
 
 export const PAIRING_SUFFIX = "-pairing.json";
 export const ALLOW_FROM_SUFFIX = "-allowFrom.json";
@@ -31,7 +32,7 @@ export function detectLegacyChannelPairingState(params: {
   try {
     directoryEntries = fs.readdirSync(params.sourceDir, { withFileTypes: true });
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+    if (!hasErrnoCode(err, "ENOENT")) {
       throw err;
     }
   }
