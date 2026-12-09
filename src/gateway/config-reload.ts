@@ -67,12 +67,18 @@ import type {
   GatewayHotReloadApplication,
 } from "./config-reload-status.types.js";
 import {
+  assertReloadApplicationSettled,
+  createReloadSupersessionTracker,
+  type ReloadTransactionSupersession,
+} from "./config-reload-supersession.js";
+import {
   prepareConfigReloadTarget,
   resolveConfigReloadDelta,
   settleIndependentConfigApplications,
 } from "./config-reload-target.js";
 import type {
   GatewayConfigReloadTransactionOwnership,
+  ApplySnapshotOptions,
   GatewayConfigReloaderOptions,
   GatewayConfigReloadCandidate,
   PluginInstallRecords,
@@ -199,6 +205,7 @@ export function startGatewayConfigReloader(
   let pluginOperationTail: Promise<unknown> = Promise.resolve();
   let missingConfigRetries = 0;
   const waiters = createGatewayReloadWaiters();
+  const supersession = createReloadSupersessionTracker();
   let pendingInProcessConfig: GatewayConfigReloadCandidate | null = null;
   let activeConfigCandidate: GatewayConfigReloadCandidate | null = null;
   let retryCandidate: GatewayConfigReloadCandidate | null = null;
@@ -304,7 +311,17 @@ export function startGatewayConfigReloader(
     );
   };
 
-  const applySnapshot = async (
+  const applySnapshot = (
+    sourceSnapshot: ConfigFileSnapshot,
+    candidate: GatewayConfigReloadCandidate | null,
+    initialEpoch: number,
+    options: ApplySnapshotOptions,
+  ) =>
+    supersession.run(lifecycle.signal, (transaction) =>
+      applySnapshotTransaction(sourceSnapshot, candidate, initialEpoch, options, transaction),
+    );
+
+  const applySnapshotTransaction = async (
     sourceSnapshot: ConfigFileSnapshot,
     candidate: GatewayConfigReloadCandidate | null,
     initialEpoch: number,
@@ -312,11 +329,8 @@ export function startGatewayConfigReloader(
       pluginLifecycle,
       onRuntimeCommitted,
       assertInvokerOwned: pluginInvokerGuard,
-    }: {
-      pluginLifecycle?: GatewayReloadPlan["pluginLifecycle"];
-      onRuntimeCommitted?: () => void;
-      assertInvokerOwned?: () => void;
-    },
+    }: ApplySnapshotOptions,
+    transaction: ReloadTransactionSupersession,
   ) => {
     const carriedSshWrites = candidate?.carriedSshWrites;
     const authoredSource = sourceSnapshot.authoredConfig ?? coerceConfig(sourceSnapshot.parsed);
@@ -394,6 +408,8 @@ export function startGatewayConfigReloader(
     const assertCurrent = () => assertPublication(assertInvokerOwned);
     const checkpointOwned = async (assertOwned: () => void) => assertPublication(assertOwned);
     const checkpoint = () => checkpointOwned(assertInvokerOwned);
+    transaction.arm(() => stopped || source.observation.writerRevision > initialEpoch);
+    const supersededSignal = transaction.signal;
     const completeApplication = (runtime?: PluginRuntimeApplication) => {
       if (isCurrent() && source.observation.revision === initialEpoch) {
         clearReloadTimer();
@@ -481,6 +497,7 @@ export function startGatewayConfigReloader(
       isCurrent,
       hasNewerSourceObservation: () => source.observation.revision > initialEpoch,
       checkpoint,
+      supersededSignal,
       withRestartPreparation: (run) => withRestartPreparation(ownership, checkpointOwned, run),
       assertInvokerOwned,
       reapplyRuntimeOverlays: preparedCandidate?.reapplyRuntimeOverlays ?? ((config) => config),
@@ -551,7 +568,9 @@ export function startGatewayConfigReloader(
         nextCompareConfig,
         listConfigReloadRefinementPrefixes(),
       ).changedPaths.length === 0;
-    const unchanged = (changedPaths.length === 0 || revertsDeferredRestart) && !pluginLifecycle;
+    const unchanged =
+      ((changedPaths.length === 0 && !opts.hasDeferredHotReload?.()) || revertsDeferredRestart) &&
+      !pluginLifecycle;
     const runtimeConfig = unchanged && !revertsDeferredRestart ? currentConfig : nextConfig;
     const publishSource =
       unchanged && opts.onEffectiveConfigUnchanged
@@ -602,6 +621,7 @@ export function startGatewayConfigReloader(
           },
         );
         await checkpoint();
+        assertCurrent();
         if (!publishedSource) {
           await publishSource?.();
         }
@@ -757,6 +777,7 @@ export function startGatewayConfigReloader(
       }
       throw error;
     }
+    assertReloadApplicationSettled(applicationStatus);
     await checkpoint();
     await appliedRevision.apply(plan, nextConfig, nextConfigRevisionHash);
     const runtime =
@@ -1330,6 +1351,7 @@ export function startGatewayConfigReloader(
     },
     onObserved: (observation) => {
       opts.onConfigCandidateObserved?.();
+      supersession.observe();
       const event = observation.write;
       if (!event) {
         schedule(activeConfigCandidate ? 0 : undefined);
