@@ -10,6 +10,19 @@ import type { GatewayHotReloadApplication } from "./config-reload-status.types.j
 export type VerifiedSshDestinations = NonNullable<
   RuntimeConfigSnapshotRefreshOptions["verifiedSshDestinations"]
 >;
+export type ApplySnapshotOptions = {
+  pluginLifecycle?: GatewayReloadPlan["pluginLifecycle"];
+  onRuntimeCommitted?: () => void;
+  assertInvokerOwned?: () => void;
+};
+
+export type GatewaySourceOnlyConfigSnapshot = {
+  hash: string | null;
+  config: OpenClawConfig;
+  sourceConfig: OpenClawConfig;
+  reapplyRuntimeOverlays: GatewayConfigReloadTransactionOwnership["reapplyRuntimeOverlays"];
+  runtimeRefresh?: RuntimeConfigSnapshotRefreshOptions;
+};
 
 export type GatewayConfigReloadCandidate = {
   config: OpenClawConfig;
@@ -43,6 +56,8 @@ export type GatewayConfigReloadTransactionOwnership = {
   reapplyRuntimeOverlays: (config: OpenClawConfig) => OpenClawConfig;
   runtimeEnv?: NonNullable<ConfigWriteNotification["preparedCandidate"]>["runtimeEnv"];
   runtimeRefresh?: RuntimeConfigSnapshotRefreshOptions;
+  /** Aborts once a newer config source provably supersedes this transaction. */
+  supersededSignal?: AbortSignal;
 };
 
 export type PluginInstallRecords = Record<string, PluginInstallRecord>;
@@ -80,6 +95,7 @@ export type GatewayConfigReloaderOptions = {
   onConfigRevisionApplied?: (hash: string) => void;
   hasOutstandingGatewayRestart?: () => boolean;
   canRetireDeferredRestart?: () => boolean;
+  hasDeferredHotReload?: () => boolean;
   onConfigAccepted?: (
     nextConfig: OpenClawConfig,
     ownership: GatewayConfigReloadTransactionOwnership,
