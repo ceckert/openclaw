@@ -1,7 +1,6 @@
 import {
   ErrorCodes,
   errorShape,
-  validateCronGetParams,
   validateCronRemoveParams,
   validateCronStatusParams,
   validateCronUpdateParams,
@@ -56,6 +55,7 @@ import {
 } from "./cron-caller-scope.js";
 import { prepareCronCreatorSession } from "./cron-creator-session.js";
 import { isCronInvalidRequestError } from "./cron-error-classification.js";
+import { cronGetHandler } from "./cron-get.js";
 import { cronHistoryHandler } from "./cron-history.js";
 import {
   assertHumanCronJobAccess,
@@ -104,17 +104,7 @@ export const cronHandlers: GatewayRequestHandlers = {
     }
     respond(true, await context.cron.status(), undefined);
   },
-  "cron.get": scopedCronJobHandler(
-    "cron.get",
-    validateCronGetParams,
-    ({ respond }, { job }) => respond(true, cronJobReadView(job), undefined),
-    {
-      allowCurrentJob: true,
-      checkVisibility: true,
-      // Shipped CLI matchers parse this wording for name lookup fallback.
-      preserveCronGetWireMessage: true,
-    },
-  ),
+  "cron.get": cronGetHandler,
   "cron.acknowledgeFailure": cronAcknowledgeFailureHandler,
   ...cronScratchHandlers,
   "cron.add": cronAddHandler,
