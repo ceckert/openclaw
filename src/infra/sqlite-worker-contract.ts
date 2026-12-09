@@ -5,7 +5,10 @@ import type { OpenClawStateWorkerErrorPayload } from "../state/openclaw-state-wo
 import type { DiagnosticWorkerRequestFields } from "./diagnostic-process-types.js";
 import type { PostgresPoolEndpoints } from "./postgres-sync/pool-state.js";
 import { readProcessClockNs } from "./process-clock.js";
-import type { SqliteDatabaseAdmissions } from "./sqlite-database-admission.js";
+import type {
+  prepareSqliteDatabaseAdmissionAsync,
+  SqliteDatabaseAdmissions,
+} from "./sqlite-database-admission.js";
 import {
   SQLITE_WORKER_SOURCE_FENCE,
   type SqliteSourceFence,
@@ -52,6 +55,9 @@ export type SqliteWorkerDatabaseAuthority = {
   databasePath: string;
   databaseIdentity?: SqliteWorkerRequest["databaseIdentity"];
   coldOpenPath?: string;
+  retiredAgentCustody?: NonNullable<
+    Parameters<typeof prepareSqliteDatabaseAdmissionAsync>[0]["retiredAgentCustody"]
+  > & { canonicalPath: string };
   assertRequest?(): void;
   assertAccess(): void;
   assertCreate?(databasePath: string): void;
