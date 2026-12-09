@@ -46,7 +46,10 @@ import {
   type RuntimeConfigWritePreparedCandidate,
 } from "./runtime-snapshot.js";
 import { projectLegacyRuntimeConfigWrite } from "./runtime-source-projection.js";
-import { copyRuntimeConfigWriteApplication } from "./runtime-write-application.js";
+import {
+  copyRuntimeConfigWriteApplication,
+  getConfigWriteAfterCommit,
+} from "./runtime-write-application.js";
 import type { ConfigFileSnapshot, OpenClawConfig } from "./types.js";
 import { captureConfigWriteLockGuard, withConfigWriteLock } from "./write-lock.js";
 
@@ -540,6 +543,7 @@ export async function writeConfigFile(
         !hadRuntimeSnapshot &&
         !getRuntimeConfigSnapshotRefreshHandler()
       ) {
+        await getConfigWriteAfterCommit(options)?.();
         return writeResult;
       }
       if (deferRuntimeActivation) {
