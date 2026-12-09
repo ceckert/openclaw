@@ -1,4 +1,4 @@
-import { asOptionalObjectRecord } from "@openclaw/normalization-core/record-coerce";
+import { asOptionalObjectRecord, isRecord } from "@openclaw/normalization-core/record-coerce";
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import { Value } from "typebox/value";
 import {
@@ -214,6 +214,10 @@ export const nodeInvokeHandlers: GatewayRequestHandlers = {
       const wakeLifecycle = captureNodeWakeLifecycle(nodeId, generation.key);
       const invocationLifecycle = signal ? AbortSignal.any([wakeLifecycle, signal]) : wakeLifecycle;
       let releaseApprovalHandoff: (() => void) | undefined;
+      let computerControl: Awaited<
+        ReturnType<NonNullable<ReturnType<typeof getNodeDesktopService>>["beginComputerRequest"]>
+      >;
+
       try {
         const continuePairingWork = async (): Promise<boolean> => {
           const pairingCurrent = await withinInvokeDeadline(() =>
@@ -511,6 +515,20 @@ export const nodeInvokeHandlers: GatewayRequestHandlers = {
         if (rejectDisabledUpload()) {
           return;
         }
+        if (command === "computer.act" || command === "screen.snapshot") {
+          const identity = client?.internal?.agentRuntimeIdentity;
+          computerControl = await getNodeDesktopService(context)?.beginComputerRequest({
+            nodeId,
+            connId: nodeSession.connId,
+            pairingGeneration: generation.key,
+            owner: identity
+              ? computerRunOwner(identity.delegatedAuthority)
+              : JSON.stringify(["operator", client?.connId]),
+            command,
+            params: isRecord(forwardedParams.params) ? forwardedParams.params : {},
+            signal: invocationLifecycle,
+          });
+        }
         const res = await invokeNodeWithReadinessRetry(context.nodeRegistry, {
           nodeId,
           expectedConnId: nodeSession.connId,
@@ -522,7 +540,7 @@ export const nodeInvokeHandlers: GatewayRequestHandlers = {
             captureNodeSystemRunEventSource({ client, context, hasCurrentClientAuthority }, key),
           timeoutMs: dispatchTimeoutMs,
           deadlineAtMs: invokeDeadlineAtMs,
-          signal: invocationLifecycle,
+          signal: computerControl?.signal ?? invocationLifecycle,
           idempotencyKey: p.idempotencyKey,
           ...(sessionKey ? { sessionKey } : {}),
           ...(nodeInvokeStream && {
@@ -531,6 +549,7 @@ export const nodeInvokeHandlers: GatewayRequestHandlers = {
           }),
           isDispatchAuthorized: () => {
             assertComputerInputAllowed();
+            computerControl?.assertCurrent();
             return isUploadAllowed() && (nodeInvokeStream?.isRuntimeCurrent() ?? true);
           },
           onDispatchReady: (invokeId) => {
@@ -625,8 +644,10 @@ export const nodeInvokeHandlers: GatewayRequestHandlers = {
           });
           return;
         }
+        computerControl?.complete();
         respondWithInvocationResult(res, "decoded");
       } finally {
+        computerControl?.release();
         releaseApprovalHandoff?.();
         releaseNodeWakeLifecycle(nodeId, wakeLifecycle);
       }
