@@ -19,6 +19,7 @@ import {
   outboundDeliveryQueueName,
   OUTBOUND_LEGACY_PREPARATION_QUEUE_NAME,
 } from "./delivery-queue-namespaces.js";
+import { assertOutboundDeliveryAgentAdmissionInDatabase } from "./delivery-queue-storage.kernel.js";
 import type { QueuedDelivery } from "./delivery-queue-types.js";
 
 export function executeDeliveryQueueEnqueue(
@@ -41,6 +42,7 @@ export function executeDeliveryQueueEnqueue(
   try {
     return runOpenClawStateWriteTransaction(
       (database) => {
+        const beforeInsert = () => assertOutboundDeliveryAgentAdmissionInDatabase(database, entry);
         deferSqliteWorkerCommitReceipt(database.db, true);
         stageSqliteTransactionState(database.db, {
           stage: () => {
@@ -54,6 +56,7 @@ export function executeDeliveryQueueEnqueue(
           },
         });
         if (input.kind === "random" && !input.mediaStageId) {
+          beforeInsert();
           upsertDeliveryQueueEntryInDatabase({ queueName, entry }, database);
           return "created" as const;
         }
@@ -65,6 +68,7 @@ export function executeDeliveryQueueEnqueue(
             // SAFETY: The host serializes its typed preparation snapshot before yielding.
             expectedSourceEntry: JSON.parse(input.preparationJson) as DeliveryQueueEntryState,
             destinationEntry: entry,
+            beforeInsert,
             ...(input.mediaStageId
               ? {
                   stagingQueueName: DELIVERY_QUEUE_MEDIA_STAGING_QUEUE_NAME,
@@ -80,6 +84,7 @@ export function executeDeliveryQueueEnqueue(
               ? [...conflictQueueNames, OUTBOUND_DELIVERY_PREPARATION_QUEUE_NAME]
               : [],
           entry,
+          beforeInsert,
         };
         if (input.mediaStageId) {
           return commitStagedDeliveryQueueEntryOnceAcrossNamespacesInDatabase(database, {
