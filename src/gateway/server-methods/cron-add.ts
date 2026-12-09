@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { asOptionalObjectRecord } from "@openclaw/normalization-core/record-coerce";
+import { asOptionalObjectRecord, isRecord } from "@openclaw/normalization-core/record-coerce";
 import {
   ErrorCodes,
   errorShape,
@@ -58,6 +58,10 @@ import {
   respondInvalidCronParams,
   respondRefusedCronAgent,
 } from "./cron-job-access.js";
+import {
+  resolveCronAddRestoredAuthority,
+  takeCronAddRestoreFields,
+} from "./cron-restore-authority.js";
 import { respondCronJobConfigRevisionConflict } from "./cron-revision-error.js";
 import { withCronStreamExecApproval } from "./cron-stream-approval.js";
 import { readGatewayRequestMutationAuthority } from "./session-mutation-guards.js";
@@ -88,7 +92,8 @@ export const cronAddHandler: GatewayRequestHandler = async (request) => {
   };
   sessionMutationCommitGuard();
   const commandCreation = readPluginCommandCreation(rawParams);
-  const params = commandCreation.params;
+  const restore = takeCronAddRestoreFields(commandCreation.params);
+  const params = restore.params;
   const rawName = asOptionalObjectRecord(params)?.name;
   const nameProvided = typeof rawName === "string" && rawName.trim().length > 0;
   let candidate: unknown;
@@ -99,12 +104,28 @@ export const cronAddHandler: GatewayRequestHandler = async (request) => {
     respondInvalidCronParams(respond, "cron.add", formatErrorMessage(err));
     return;
   }
-  if (!assertValidParams(candidate, validateCronAddParams, "cron.add", respond)) {
+  if (
+    !assertValidParams(
+      isRecord(candidate) ? { ...candidate, ...restore.fields } : candidate,
+      validateCronAddParams,
+      "cron.add",
+      respond,
+    )
+  ) {
     return;
   }
   const callerScope = readCronCallerScope(client);
   // SAFETY: cron.add validates this shape; createJob normalizes its nullable selectors.
   const jobCreate = applyCronCreateCallerScopeDefault(candidate as CronJobCreate, callerScope);
+  let restoredAuthority: ReturnType<typeof resolveCronAddRestoredAuthority>;
+  try {
+    restoredAuthority = resolveCronAddRestoredAuthority(restore.fields, client, jobCreate.owner);
+  } catch (err) {
+    respondInvalidCronParams(respond, "cron.add", formatErrorMessage(err));
+    return;
+  }
+  const toolsAllowProvenance =
+    restoredAuthority?.toolsAllowProvenance ?? callerScope?.toolsAllowProvenance;
   const cfg = context.getRuntimeConfig();
   const creator = await prepareCronCreatorSession({
     context,
@@ -391,10 +412,10 @@ export const cronAddHandler: GatewayRequestHandler = async (request) => {
             }),
           ...(cronJobUsesToolRuntime(jobCreate)
             ? {
-                scheduledToolPolicy: resolveCronScheduledToolPolicyForCaller(callerScope),
-                ...(callerScope?.toolsAllowProvenance
-                  ? { toolsAllowProvenance: callerScope.toolsAllowProvenance }
-                  : {}),
+                scheduledToolPolicy:
+                  restoredAuthority?.scheduledToolPolicy ??
+                  resolveCronScheduledToolPolicyForCaller(callerScope),
+                ...(toolsAllowProvenance ? { toolsAllowProvenance } : {}),
                 ...(callerScope?.toolsAllowExecTarget
                   ? { toolsAllowExecTarget: callerScope.toolsAllowExecTarget }
                   : {}),
