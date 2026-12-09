@@ -1,4 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
+import {
+  assertLegacyCronCustodyConverted,
+  hasLegacyCronMigrationCustody,
+} from "../cron/store/migration-legacy.js";
 import { readGatewayOwnerLeaseFromDatabase } from "../infra/gateway-owner-lease.read.js";
 import { openNodeSqliteDatabase } from "../infra/node-sqlite.js";
 import { assertSqliteIntegrity } from "../infra/sqlite-integrity.js";
@@ -90,7 +94,8 @@ function inspectStateSchemaRepair(
       readStateSchemaContentVersion(database) < OPENCLAW_STATE_SCHEMA_VERSION ||
       readStateSchemaContentVersion(database) === WITHDRAWN_STATE_SCHEMA_VERSION ||
       hasLegacyCronRunLogs(database) ||
-      (scope === "doctor" && hasHistoricalImageReserveSnapshots(database));
+      (scope === "doctor" && hasHistoricalImageReserveSnapshots(database)) ||
+      hasLegacyCronMigrationCustody(database);
     if (!needsRepair) {
       assertCurrentStateRuntimeSchema(database, pathname);
       if (scope === "doctor" && integrityCheck) {
@@ -131,6 +136,7 @@ export function assertCurrentStateRuntimeSchema(
 }
 
 export function assertNoLegacyStateRuntimeRepair(database: DatabaseSync, pathname: string): void {
+  assertLegacyCronCustodyConverted(database, pathname);
   if (hasLegacyCronRunLogs(database)) {
     throw new OpenClawStateDatabaseSchemaMigrationRequiredError("legacy-cron-run-logs", pathname);
   }

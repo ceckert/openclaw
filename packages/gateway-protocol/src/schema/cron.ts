@@ -11,6 +11,10 @@ import {
   cronCommandPayloadSchema,
   cronScriptPayloadSchema,
 } from "./cron-shared.js";
+import {
+  CronScheduledToolPolicySchema,
+  CronToolsAllowProvenanceSchema,
+} from "./cron-tool-authority.js";
 import { FailoverReasonSchema } from "./failover-reason.js";
 import { ChatHistoryActivitySchema } from "./logs-chat.js";
 import { NonEmptyString } from "./primitives.js";
@@ -72,15 +76,6 @@ const CronOwnerSchema = closedObject({
   sessionKey: Type.Optional(NonEmptyString),
   accountId: Type.Optional(NonEmptyString),
 });
-const CronScheduledToolPolicySchema = Type.Union([
-  closedObject({ version: Type.Literal(1), mode: Type.Literal("trusted") }),
-  closedObject({
-    version: Type.Literal(1),
-    mode: Type.Literal("account"),
-    ownerSessionKey: NonEmptyString,
-    ownerAccountId: NonEmptyString,
-  }),
-]);
 const CronAnnounceChannelSchema = Type.Union([Type.Literal("last"), NonBlankString]);
 const CronRunDiagnosticSeveritySchema = stringLiteralUnion(["info", "warn", "error"]);
 const CronRunDiagnosticSourceSchema = stringLiteralUnion([
@@ -517,6 +512,7 @@ const CronJobResultSchema = closedObject({
   pendingOwnerProfileId: Type.Optional(NonEmptyString),
   owner: Type.Optional(CronOwnerSchema),
   scheduledToolPolicy: Type.Optional(CronScheduledToolPolicySchema),
+  toolsAllowProvenance: Type.Optional(CronToolsAllowProvenanceSchema),
   streamExecutionHost: Type.Optional(
     Type.Union([Type.Literal("gateway"), Type.Literal("sandbox")]),
   ),
@@ -639,6 +635,8 @@ export const CronAddParamsSchema = closedObject({
   declarationKey: Type.Optional(CronDeclarationKeySchema),
   displayName: Type.Optional(CronDisplayNameSchema),
   owner: Type.Optional(CronOwnerSchema),
+  scheduledToolPolicy: Type.Optional(CronScheduledToolPolicySchema),
+  toolsAllowProvenance: Type.Optional(CronToolsAllowProvenanceSchema),
   ...CronCommonOptionalFields,
   schedule: CronScheduleSchema,
   pacing: Type.Optional(CronPacingSchema),
