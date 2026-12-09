@@ -1,4 +1,6 @@
 import type { ExpressionBuilder } from "kysely";
+import { AgentDeletionPendingError } from "../../sessions/session-agent-work-admission-error.js";
+import { readAgentDeletionJournalInDatabase } from "../../state/agent-deletion-journal.js";
 import type { OpenClawStateDatabase } from "../../state/openclaw-state-db-contract.js";
 import { jsonNativeFieldsValid, jsonPathValue } from "../database-engine/json-values.js";
 import { emptyOutboundDeliveryQueueAdmission } from "../delivery-queue-cache.js";
@@ -17,6 +19,7 @@ import {
   publishSqliteDatabaseAdmission,
   readSqliteDatabaseWriteRevision,
 } from "../sqlite-database-admission.js";
+import { outboundDeliveryAgentIds } from "./delivery-queue-agent.js";
 import {
   OUTBOUND_EXECUTABLE_QUEUE_NAMES,
   outboundDeliveryQueueName,
@@ -25,6 +28,21 @@ import { resolveOutboundDeliveryQueueNameInDatabase } from "./delivery-queue-own
 import { projectOutboundDelivery } from "./delivery-queue-projection.js";
 import type { OutboundDeliveryStorageEntry } from "./delivery-queue-storage.types.js";
 import type { QueuedDelivery } from "./delivery-queue-types.js";
+
+/** Existing-id retries and settlement bypass this new-custody admission point. */
+export function assertOutboundDeliveryAgentAdmissionInDatabase(
+  database: OpenClawStateDatabase,
+  entry: QueuedDelivery,
+): void {
+  for (const agentId of outboundDeliveryAgentIds(entry)) {
+    const journal = readAgentDeletionJournalInDatabase(database, agentId);
+    if (journal?.phase === "detach-retiring") {
+      throw new AgentDeletionPendingError(
+        `Agent ${agentId} is detached or detaching; new outbound delivery was not accepted.`,
+      );
+    }
+  }
+}
 
 /** Restore the exact pre-attempt row while its original owner still holds custody. */
 export function restoreDeliveryAttemptBeforeDispatchInDatabase(
@@ -126,12 +144,14 @@ export function readOutboundDeliveriesInDatabase(
 export function readOutboundDeliveriesInDatabase(
   database: Pick<OpenClawStateDatabase, "db">,
   input: OutboundDeliveryReadInput,
+  options?: { authoritative?: true },
 ): OutboundDeliveryStorageEntry[];
 
 /** One read snapshot orders all executable formats without pruning or mutating custody. */
 export function readOutboundDeliveriesInDatabase(
   database: Pick<OpenClawStateDatabase, "db">,
   input: OutboundDeliveryIdsReadInput | OutboundDeliveryBatchReadInput | OutboundDeliveryReadInput,
+  options: { authoritative?: true } = {},
 ): OutboundDeliveryId[] | OutboundDeliveryStorageEntry[] {
   const base = deliveryQueueEntriesQuery(database, OUTBOUND_EXECUTABLE_QUEUE_NAMES, input.mode);
   const id = "id" in input ? input.id : undefined;
@@ -159,7 +179,7 @@ export function readOutboundDeliveriesInDatabase(
       return { queueName: row.queue_name, id: row.id };
     });
   }
-  const idle = id === undefined && input.mode === "unfinished";
+  const idle = options.authoritative !== true && id === undefined && input.mode === "unfinished";
   if (idle && getSqliteDatabaseAdmission(database.db, emptyOutboundDeliveryQueueAdmission)) {
     return [];
   }
