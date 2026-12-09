@@ -449,9 +449,9 @@ export function prepareProjectedSessionList(params: {
   });
   const identity = gatewayClientSessionCreator(client ?? null)?.id;
   const disclose = client === undefined ? undefined : presentation.sharing.entryFilter;
-  const invited = presentation.sharing.sessionCap === "invited";
-  const invitee = invited ? presentation.sharing.identity?.id : undefined;
-  const visibility = disclose && !invited ? params.visibility : undefined;
+  const checksMembership = presentation.sharing.checksMembership;
+  const memberId = checksMembership ? presentation.sharing.identity?.id : undefined;
+  const visibility = disclose && !checksMembership ? params.visibility : undefined;
   const filters: SessionListFilterParams = {
     ...prepared,
     subagentViewFor: opts.subagentView
@@ -512,11 +512,11 @@ export function prepareProjectedSessionList(params: {
               visible = disclose(
                 storeKey,
                 entry,
-                invitee !== undefined &&
+                memberId !== undefined &&
                   projection.hasMembership(
                     prepared.getTarget(key)!.storeTarget.storePath,
                     storeKey,
-                    invitee,
+                    memberId,
                   ),
               );
               visibility?.set(entry, visible);

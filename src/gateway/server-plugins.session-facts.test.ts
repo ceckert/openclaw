@@ -1,7 +1,10 @@
 import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { awaitGateBeforeSettlement, withinTest } from "../../test/helpers/promise.js";
 import { setRuntimeConfigSnapshot } from "../config/runtime-snapshot.js";
-import { persistSessionTranscriptTurn } from "../config/sessions/session-accessor.transcript-turn.js";
+import {
+  addSessionMemberInWorker,
+  removeSessionMemberInWorker,
+} from "../config/sessions/session-sharing-store.async.js";
 import {
   addSessionMember,
   removeSessionMember,
@@ -15,137 +18,34 @@ import {
 import { applyLoggingConfig, resetLogger } from "../logging/logger.js";
 import { registerSecretValueForRedaction } from "../logging/secret-redaction-registry.js";
 import { resetSecretRedactionRegistryForTest } from "../logging/secret-redaction-registry.test-support.js";
-import {
-  withPluginRuntimeGatewayContextResolver,
-  withPluginRuntimeGatewayRequestScope,
-} from "../plugins/runtime/gateway-request-scope.js";
-import { createPluginRuntime } from "../plugins/runtime/index.js";
-import type {
-  RuntimeSessionFactsSelection,
-  RuntimeSessionFactsSelectionResult,
-} from "../plugins/runtime/types-session-facts.js";
+import { withPluginRuntimeGatewayContextResolver } from "../plugins/runtime/gateway-request-scope.js";
+import type { RuntimeSessionFactsSelectionResult } from "../plugins/runtime/types-session-facts.js";
 import { sessionChanges } from "../sessions/session-row-changes.js";
-import { AsyncWorkScope } from "../shared/async-work-scope.js";
 import { createDeferredCore } from "../shared/deferred.js";
 import * as admission from "../state/agent-database-admission.js";
 import { emitUserProfilesChanged } from "../state/user-profile-events.js";
-import { createOpenClawTestState } from "../test-utils/openclaw-test-state.js";
-import { createFixture, sessionKey } from "./control-ui-session-pr-access.test-support.js";
+import { sessionKey } from "./control-ui-session-pr-access.test-support.js";
 import { bumpGatewayAccessRevision } from "./gateway-access-revision.js";
-import { createRequestGatewayMethodRegistry } from "./server-methods.js";
 import {
   captureRpcTargetForTest,
   registerRpcSourceForTest,
 } from "./server-methods/rpc-source-fixtures.test-support.js";
+import {
+  cleanupSessionFactsFixture,
+  observerDigest,
+  runtime,
+  withFixture,
+  worktree,
+  type Fixture,
+} from "./server-plugins.session-facts.test-support.js";
 import { retainSessionListForegroundWork } from "./session-projection-work.js";
-import { getSessionRowProjection } from "./session-row-projection-access.js";
 import { publishTranscriptFields } from "./session-row-projection-record.js";
 import * as transcriptBackfill from "./session-row-transcript-backfill.js";
 import * as sharingRead from "./session-sharing-read.js";
 import { claimRpcSourceForTest } from "./test-helpers.rpc-source.js";
 
-type Fixture = Awaited<ReturnType<typeof createFixture>>;
-let state: Awaited<ReturnType<typeof createOpenClawTestState>> | undefined;
-const runtime = createPluginRuntime();
-const observerDigest = {
-  health: "done" as const,
-  headline: "Ready for review",
-  assessment: "The change is complete and awaits review.",
-  revision: 3,
-};
+afterAll(cleanupSessionFactsFixture);
 
-afterAll(async () => {
-  await state?.cleanup();
-});
-
-async function withFixture(
-  run: (fixture: Fixture, facts: ReturnType<typeof bindFacts>) => Promise<void>,
-  initialSessionPatch?: Parameters<typeof createFixture>[2],
-) {
-  state ??= await createOpenClawTestState({ scenario: "minimal" });
-  state.applyEnv();
-  const work = new AsyncWorkScope();
-  let fixture: Fixture | undefined;
-  try {
-    await work.track(async () => {
-      fixture = await createFixture("operator.read", false, {
-        worktree: worktree("facts-worktree"),
-        label: "Review the change",
-        lifecycleRevision: "current-generation",
-        status: "done",
-        lastActivityAt: 1,
-        observerDigest: { ...observerDigest, sessionKey, updatedAt: 10 },
-        ...initialSessionPatch,
-      });
-      const methodRegistry = createRequestGatewayMethodRegistry();
-      fixture.context.getGatewayMethodRegistry = () => methodRegistry;
-      try {
-        await run(fixture, bindFacts(fixture));
-      } finally {
-        await fixture.close();
-      }
-    });
-  } finally {
-    try {
-      await work.drain();
-    } finally {
-      await fixture?.removeSessions();
-    }
-  }
-}
-
-function bindFacts(fixture: Fixture) {
-  function inScope<T>(run: () => T, client: Fixture["client"] | undefined) {
-    return withPluginRuntimeGatewayRequestScope(
-      {
-        context: fixture.context,
-        client,
-        isWebchatConnect: () => false,
-        pluginId: "workboard",
-        pluginOrigin: "bundled",
-      },
-      run,
-    );
-  }
-  function consume<T>(
-    run: (snapshot: RuntimeSessionFactsSelectionResult) => Promise<T>,
-    client = fixture.client,
-    selection: RuntimeSessionFactsSelection = { archived: false, sortBy: "activity" },
-  ) {
-    return inScope(() => runtime.gateway.withSessionFacts(selection, run), client);
-  }
-  return {
-    inScope,
-    consume,
-    read: (sessionKeys: readonly string[] = [sessionKey], service = false) =>
-      inScope(
-        () => runtime.gateway.readSessionFacts({ sessionKeys }),
-        service ? undefined : fixture.client,
-      ),
-    selected: (selection: RuntimeSessionFactsSelection = {}, client = fixture.client) =>
-      consume(async (snapshot) => snapshot, client, {
-        archived: false,
-        sortBy: "activity",
-        ...selection,
-      }),
-    getProjection: () => getSessionRowProjection(fixture.context)!,
-    commitPreview: (content: string) =>
-      persistSessionTranscriptTurn(
-        { agentId: "main", sessionKey, sessionId: fixture.sessionId },
-        {
-          config: fixture.cfg,
-          messages: [{ message: { role: "assistant", content } }],
-          touchSessionEntry: false,
-          updateMode: "none",
-        },
-      ),
-  };
-}
-const worktree = (id: string, branch = "change") => ({
-  id,
-  branch,
-  repoRoot: "/synthetic/repository",
-});
 type PullRequest = Awaited<ReturnType<Fixture["load"]>>["pullRequests"][number];
 function pullRequest(overrides: Partial<PullRequest> = {}): PullRequest {
   return {
@@ -218,6 +118,56 @@ describe("trusted plugin selected session facts", () => {
         );
       expect(await keys(false)).toEqual([retired, sessionKey].toSorted());
       expect(await keys(true)).toEqual([sessionKey]);
+    }));
+
+  it("includes a scoped channel member in exact and selected facts until membership is revoked", () =>
+    withFixture(async (fixture, facts) => {
+      const channelKey = "agent:main:mattermost:group:member-facts";
+      const roles = fixture.cfg.gateway!.roles!;
+      setRuntimeConfigSnapshot({
+        ...fixture.cfg,
+        gateway: {
+          ...fixture.cfg.gateway,
+          roles: {
+            ...roles,
+            definitions: {
+              ...roles.definitions,
+              reader: { ...roles.definitions.reader!, sessions: { others: "none" } },
+            },
+          },
+        },
+      });
+      await fixture.seed(channelKey, fixture.other.id, { createdVia: "channel" });
+      const sibling = "agent:main:member-facts-unchanged";
+      await fixture.seed(sibling, fixture.profile.id, { label: "Unchanged", status: "done" });
+      const scope = { agentId: "main", sessionKey: channelKey };
+      const selected = () => facts.selected();
+      const before = await selected();
+      expect(before.sessions.map((row) => row.key)).not.toContain(channelKey);
+      const unchanged = fact(before, sibling);
+      expect(unchanged).toBeDefined();
+      await addSessionMemberInWorker(scope, {
+        identityId: fixture.profile.id,
+        addedBy: "channel-sync",
+      });
+      expect((await facts.read([channelKey])).sessions).toMatchObject([{ key: channelKey }]);
+      const granted = await selected();
+      expect(granted.sessions.map((row) => row.key)).toContain(channelKey);
+      expect(fact(granted, sibling)).toBe(unchanged);
+      await removeSessionMemberInWorker(scope, fixture.profile.id);
+      expect((await facts.read([channelKey])).sessions).toEqual([]);
+      const revoked = await selected();
+      expect(revoked.sessions.map((row) => row.key)).not.toContain(channelKey);
+      expect(revoked.scope).not.toBe(granted.scope);
+      expect(fact(revoked, sibling)).toStrictEqual(unchanged);
+      await addSessionMemberInWorker(scope, {
+        identityId: fixture.profile.id,
+        addedBy: "channel-sync",
+      });
+      const restored = await selected();
+      expect(restored.sessions.map((row) => row.key)).toContain(channelKey);
+      expect(restored.scope).not.toBe(revoked.scope);
+      expect(fact(restored, sibling)).toStrictEqual(unchanged);
     }));
 
   it.each(["config-presentation", "secret registry"] as const)(
@@ -408,6 +358,77 @@ describe("trusted plugin selected session facts", () => {
       await expect(pending).resolves.toBe("private cached snapshot");
       await expect(consume(async () => "new disclosure")).rejects.toThrow();
     }));
+
+  it.each([
+    "activity",
+    "membership",
+    "membership uncertainty",
+    "capacity eviction",
+    "consumer handoff",
+  ] as const)(
+    "retains channel read authority only across non-authority publications: %s",
+    (change) =>
+      withFixture(async (fixture, { consume, selected, getProjection }) => {
+        const channelKey = "agent:main:mattermost:group:callback-member";
+        const roles = fixture.cfg.gateway!.roles!;
+        setRuntimeConfigSnapshot({
+          ...fixture.cfg,
+          gateway: {
+            ...fixture.cfg.gateway,
+            roles: {
+              ...roles,
+              definitions: {
+                ...roles.definitions,
+                reader: { ...roles.definitions.reader!, sessions: { others: "none" } },
+              },
+            },
+          },
+        });
+        await fixture.seed(channelKey, fixture.other.id, { createdVia: "channel" });
+        const scope = { agentId: "main", sessionKey: channelKey };
+        await addSessionMemberInWorker(scope, {
+          identityId: fixture.profile.id,
+          addedBy: "channel-sync",
+        });
+        if (change === "consumer handoff") {
+          await selected();
+          const projection = getProjection();
+          const prepare = projection.withSelectionPreparation;
+          using preparation = vi.spyOn(projection, "withSelectionPreparation");
+          preparation.mockImplementationOnce(async <T>(run: () => Promise<T>) => {
+            const snapshot = await prepare(run);
+            await removeSessionMemberInWorker(scope, fixture.profile.id);
+            return snapshot;
+          });
+          const consumer = vi.fn(async () => "private cached snapshot");
+          await expect(consume(consumer)).rejects.toThrow();
+          expect(consumer).not.toHaveBeenCalled();
+          return;
+        }
+        const reading = consume(async (snapshot) => {
+          expect(snapshot.sessions.map((row) => row.key)).toContain(channelKey);
+          if (change === "membership" || change === "capacity eviction") {
+            if (change === "capacity eviction") {
+              for (let activeMinutes = 1; activeMinutes <= 64; activeMinutes++) {
+                await selected({ activeMinutes });
+              }
+            }
+            await removeSessionMemberInWorker(scope, fixture.profile.id);
+            expect((await selected()).sessions.map((row) => row.key)).not.toContain(channelKey);
+          } else if (change === "membership uncertainty") {
+            sessionChanges.emit({ all: true, scope: "stores", factsInvalidated: true });
+          } else {
+            sessionChanges.emit({ ...scope, scope: "runtime" });
+          }
+          return "private cached snapshot";
+        });
+        if (change !== "activity") {
+          await expect(reading).rejects.toThrow();
+        } else {
+          await expect(reading).resolves.toBe("private cached snapshot");
+        }
+      }),
+  );
 
   it("distinguishes failed facts acquisition from an omitted current identity", () =>
     withFixture(
