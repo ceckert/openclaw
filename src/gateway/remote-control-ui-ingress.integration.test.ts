@@ -754,7 +754,11 @@ describe("remote Control UI ingress production composition", () => {
         const iconPath = (owner: { id: string }) =>
           `/claw/__openclaw__/workspace-icon/${encodeURIComponent(`agent:main:ingress-${owner.id}`)}`;
         await expectStatus(readRemote(iconPath(person), ui), 200);
-        await expectStatus(readRemote(iconPath(isAdmin ? reader : admin), ui), isAdmin ? 200 : 403);
+        const otherIcon = await readRemote(iconPath(isAdmin ? reader : admin), ui);
+        if (!isAdmin) {
+          expect(otherIcon.headers.get("cache-control")).toBe("no-store");
+        }
+        await expectStatus(Promise.resolve(otherIcon), isAdmin ? 200 : 404);
       } finally {
         await binding.close();
       }

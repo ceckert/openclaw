@@ -108,6 +108,7 @@ export function resolveMattermostThreadSessionContext(params: {
   kind: ChatType;
   postId?: string | null;
   replyToMode: ReplyToMode;
+  threadSessionScope?: "thread" | "channel";
   threadRootId?: string | null;
 }): { effectiveReplyToId?: string; sessionKey: string; parentSessionKey?: string } {
   const effectiveReplyToId =
@@ -115,6 +116,9 @@ export function resolveMattermostThreadSessionContext(params: {
       ? undefined
       : (normalizeOptionalString(params.threadRootId) ??
         (params.replyToMode !== "off" ? normalizeOptionalString(params.postId) : undefined));
+  if (params.kind !== "direct" && params.threadSessionScope === "channel") {
+    return { effectiveReplyToId, sessionKey: params.baseSessionKey };
+  }
   const threadKeys = resolveThreadSessionKeys({
     baseSessionKey: params.baseSessionKey,
     threadId: effectiveReplyToId,

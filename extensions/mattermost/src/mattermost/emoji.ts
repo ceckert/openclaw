@@ -23,6 +23,12 @@ const MATTERMOST_EMOJI_SHORTNAME_BY_GLYPH: Record<string, string> = {
   "💻": "computer",
   "👋": "wave",
   "🙌": "raised_hands",
+  "🛠": "hammer_and_wrench",
+  "🛫": "airplane_departure",
+  "🏗": "building_construction",
+  "💁": "information_desk_person",
+  "⏳": "hourglass_flowing_sand",
+  "🗜": "compression",
 };
 
 const MATTERMOST_EMOJI_TONE_CAPABLE_NAMES = new Set([
