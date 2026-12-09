@@ -109,16 +109,27 @@ Mattermost responds to DMs automatically. `chatmode` controls channels:
 
 With `commands.text` and [`commands.bash`](/tools/slash-commands) enabled, authorized senders can use `@<bot-username> /bash <command>` in `onchar` mode.
 
+- A voice message with no text in a mention-gated channel is transcribed before gating, so saying the agent's name admits it (`agents.<id>.identity.name` mention patterns). The transcript is used for admission only; the shared media pipeline transcribes the attachment for the agent as usual.
 - `groups.<channelId>.requireMention` overrides `chatmode`. The channel-wide `channels.mattermost.requireMention` is honored, but prefer `chatmode`.
 - After the bot replies in a channel thread, later messages there need no mention or prefix for 7 days after its last reply. Set `channels.mattermost.implicitMentions.threadParticipation: false` to turn this off (per account: `channels.mattermost.accounts.<id>.implicitMentions`). `replyToBot` and `quotedBot` have no effect on Mattermost.
 - `channels.mattermost.requireMentionInBotThreads` applies to threads whose root post the bot sent: `false` accepts follow-ups without a mention or prefix; `true` requires explicit activation. Precedence: `groups.<channelId>`, `groups["*"]`, the account, then the channel-wide value.
 
 ## Threading and sessions
 
+Set `channels.mattermost.threadSessionScope: "channel"` to share one agent session
+across all threads in a channel or group. Reply placement stays threaded; memory,
+reset, compaction, and steering use the shared channel session. Account overrides
+use `channels.mattermost.accounts.<id>.threadSessionScope`. The default `"thread"`
+keeps independent thread sessions, and direct-message behavior is unchanged.
+
+Changing this setting does not combine or delete existing histories. Channel scope
+resumes the existing base channel session when one is retained; otherwise it starts
+that session. Prior per-thread sessions remain separate.
+
 `channels.mattermost.replyToMode` controls channel and group replies:
 
 - `off` (default): reply in a thread only when the inbound post is already in one.
-- `first`, `all`, or `batched`: start a thread under a top-level post, with its own session.
+- `first`, `all`, or `batched`: start a thread under a top-level post, with its own session by default.
 
 Direct messages stay in one rolling session unless you set `direct` in `channels.mattermost.replyToModeByChatType`, which overrides the mode for `direct`, `group`, or `channel` chats. With `first`, `all`, or `batched`, each top-level DM starts a thread with an independent session.
 
@@ -194,6 +205,20 @@ The default budget (20 posts in 60 seconds) does not stop slow agent-to-agent ch
 }
 ```
 
+## Acknowledgement and status reactions
+
+OpenClaw adds an acknowledgement reaction to an inbound post while it works on it, the same way Telegram, Discord, and Slack do.
+
+- `channels.mattermost.ackReaction` (or `accounts.<id>.ackReaction`) names the emoji, for example `eyes`. Unset, it falls back to `messages.ackReaction`, then the agent identity emoji, then 👀. Set it to `""` to disable.
+- `messages.ackReactionScope` decides when it is sent: `group-mentions` (default) acks DMs and mentioned channel posts, `all` acks everything, `direct` and `group-all` narrow it, `off` disables it.
+- With `messages.statusReactions.enabled` left on, the acknowledgement stays through thinking and tool phases and is replaced by ❌ only when the run or its final delivery fails.
+
+## Channel events and join introduction
+
+The following Mattermost events reach the routed agent session as system events, after the same sender and channel checks as messages: a user's post edit or deletion (`Mattermost message edited by @user in #channel (post <id>)`), and members joining or leaving a channel. The bot's own edits and system posts are ignored.
+
+When the bot itself is added to a channel it posts a short introduction, like Slack and Discord. The agent first reads the channel purpose and header plus recent posts. Set `channels.mattermost.joinIntro: false` (or per account) to disable it; a `groupPolicy` of `disabled` also skips it.
+
 ## Targets for outbound delivery
 
 | Target                              | Delivers to                                                   |
@@ -209,7 +234,9 @@ The default budget (20 posts in 60 seconds) does not stop slow agent-to-agent ch
 Bare IDs (like `64ifufp...`) are ambiguous: OpenClaw tries a user first, then a channel. Use `user:<id>` or `channel:<id>` to be explicit.
 </Warning>
 
-Each message carries at most one attachment; split multiple files into separate sends. Text follows `textChunkLimit` and `streaming.chunkMode`.
+Outbound sends accept several attachments (`mediaUrls` or `attachments[]`); they are uploaded into one post, with the caption on that post. Mattermost caps a post at 10 files, so further files continue in follow-up posts in the same thread (or threaded under the first post when the send was top-level). If a follow-up post fails, the error reports the posts that already landed so the caller does not resend them.
+Unsupported binary attachment objects are rejected before any message is posted.
+Text sent with an attachment follows `textChunkLimit` and `streaming.chunkMode`: the first chunk is posted with the file and the rest follow as separate posts in the same thread.
 
 `channels.mattermost.mediaMaxMb` caps each inbound download and outbound attachment in MiB. Precedence: `accounts.<id>.mediaMaxMb`, the channel value, then `agents.defaults.mediaMaxMb`. With no cap, inbound downloads default to 8 MiB and a failed upload falls back to posting the URL. With a cap, a failed download or upload fails the send.
 
@@ -243,6 +270,8 @@ Mattermost streams activity and partial text into a **draft preview post** that 
 | `progress`          | Shows status (thinking and tool activity, no partial answer text), then the answer            |
 | `off`               | No preview. With `streaming.block.enabled: true`, completed blocks are sent as separate posts |
 
+In `progress` mode with `streaming.progress.toolProgress: true` and `commandText: "status"`, repeated calls to one tool appear as a single counted row.
+
 If another post arrives after the preview, or the preview cannot be finalized, the answer is sent as a new post. An undeletable preview may remain. Thinking text is never in the final post. See [Streaming](/concepts/streaming#preview-streaming-modes).
 
 ## Read channel history (message tool)
@@ -253,8 +282,38 @@ openclaw message read --channel mattermost --target channel:<channelId> --limit 
 
 - Disabled by default. Enable with `channels.mattermost.actions.messages: true` (per account: `channels.mattermost.accounts.<id>.actions.messages`). Agents use `message action=read`.
 - `limit` defaults to 60, max 200. Paginate with `before=<postId>` or `after=<postId>`, not both. Results include `timestampMs` and `timestampUtc`.
+- Results follow Mattermost's ordered post list. Each post keeps its raw Mattermost fields (`id`, `channel_id`, `root_id`, `user_id`, `create_at`, ...) and adds `content`, `user` (username, or the user id when the lookup returns none), `timestamp` (UTC), `timestampMs`, and `timestampUtc`; `list-pins` and `search` results share this shape.
 - The bot needs channel membership and `read_channel` permission.
 - Agents can read the current conversation. Reading another channel also requires its ID or `"*"` under `channels.mattermost.groups`, or `groupPolicy: "open"`. Cross-account and cross-channel DM reads are denied.
+
+## Message actions (message tool)
+
+Beyond `send`, `react`, and `read`, the Mattermost message tool exposes these actions. Each group has an `actions.<gate>` switch (per account under `channels.mattermost.accounts.<id>.actions`):
+
+| Gate            | Default | Actions                                                          |
+| --------------- | ------- | ---------------------------------------------------------------- |
+| `reactions`     | `true`  | `react`, `emoji-list` (custom emoji names)                       |
+| `messages`      | `false` | `read`                                                           |
+| `messageWrites` | `false` | `edit`, `delete`, `upload-file`                                  |
+| `fileDownloads` | `false` | `download-file`                                                  |
+| `pins`          | `false` | `pin`, `unpin`, `list-pins`                                      |
+| `search`        | `false` | `search` (`query`, `channelId`, `limit`)                         |
+| `memberInfo`    | `false` | `member-info` (`userId`, defaults to the sender), `channel-info` |
+
+Only `reactions` is on by default, so an unchanged config that leaves `reactions` unset (or `true`) gains exactly one new action on upgrade: `emoji-list`, the read-only list of custom emoji names. Every other new action stays off until its gate is set. `messages` keeps its original read-only meaning: a config that enabled history reads before the other gates existed does not gain `edit`, `delete`, file transfer, pin management, or member and channel information. Turn those on separately with `messageWrites`, `fileDownloads`, `pins`, and `memberInfo`.
+
+- `edit`, `delete`, `pin`, and `unpin` take `messageId` (the post id). Delegated calls may only touch posts inside the conversation the run was authorized for; operators are unrestricted. Every provider request rechecks the calling run's authority first, so a cancelled or expired run never reaches Mattermost.
+- `list-pins`, `channel-info`, and `search` follow the same access rules as `read`: the current conversation is always allowed, other channels need a `groups` entry or `groupPolicy: "open"`.
+- Delegated `search` requires `channelId`. The query is scoped with `in:<channel>`, results outside that channel are dropped, and a query that carries its own `in:` operator is rejected. Operators can search the bot's team without a channel.
+- Delegated `member-info`, `emoji-list`, and `download-file` answer only for the Mattermost account that owns the current conversation. `member-info` answers for the sender by default; another `userId` must be a member of the current channel (or the current DM peer).
+- `download-file` takes `fileId` (from the `[mattermost attachment ...]` notice or a `read` result) and saves the file into the media store after checking that its post is in the current conversation.
+- `upload-file` takes `to` and `filePath` (or `path`/`media`) plus an optional `message` and `threadId`; local paths must be under a trusted media root. Delegated uploads land only in the current conversation or a channel allowed for `read`.
+
+```text
+message action=pin channel=mattermost messageId=<postId>
+message action=search channel=mattermost channelId=<channelId> query="release notes" limit=10
+message action=download-file channel=mattermost fileId=<fileId>
+```
 
 ## Reactions (message tool)
 
@@ -263,7 +322,7 @@ message action=react channel=mattermost target=channel:<channelId> messageId=<po
 message action=react channel=mattermost target=channel:<channelId> messageId=<postId> emoji=thumbsup remove=true
 ```
 
-`emoji` accepts names like `thumbsup` or `:+1:`. Inbound reactions reach the agent as system events under the normal DM/group policy. Toggle with `channels.mattermost.actions.reactions` (default `true`; per account: `channels.mattermost.accounts.<id>.actions.reactions`).
+`emoji` accepts names like `thumbsup` or `:+1:`. Inbound reactions reach the agent as system events under the normal DM/group policy. Set `channels.mattermost.reactionNotifications` to `own` (default, reactions to the bot’s posts), `all`, or `off`. Toggle with `channels.mattermost.actions.reactions` (default `true`; per account: `channels.mattermost.accounts.<id>.actions.reactions`).
 
 ## Interactive buttons (message tool)
 
