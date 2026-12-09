@@ -38,7 +38,6 @@ import {
   loadPublicSessionShareTokenCodec,
   type PublicSessionShareTokenCodec,
 } from "../control-ui-public-session-token.js";
-import { getGatewayLocalUserIngress } from "../local-user-ingress.js";
 import { authorizeOperatorScopesForMethod } from "../method-scopes.js";
 import { projectSessionActor } from "../session-identity-projection.js";
 import {
@@ -60,7 +59,6 @@ import {
   isSessionVisibilityAllowed,
   resolveSessionVisibility,
 } from "../session-sharing.js";
-import { gatewayClientSessionCreator } from "./gateway-client-identity.js";
 import { respondError } from "./response.js";
 import { emitSessionsChanged } from "./session-change-event.js";
 import { measureSessionCollaborationPhase } from "./sessions-collaboration-diagnostics.js";
@@ -69,6 +67,11 @@ import {
   runExclusiveSharingMutation,
   sharingExpectedEntry,
 } from "./sessions-sharing-authority.js";
+import {
+  actorIdentity,
+  sharingActorStorageRef,
+  projectSessionMemberEvidence,
+} from "./sessions-sharing-events.js";
 import { knownSessionIdentities, type SharingActorFacts } from "./sessions-sharing-identities.js";
 import {
   projectSessionMemberPermissions,
@@ -79,53 +82,10 @@ import {
   publishSharingChange,
   publishSessionMemberAccessReduced,
 } from "./sessions-sharing-publication.js";
-import type {
-  GatewayClient,
-  GatewayRequestHandlerOptions,
-  GatewayRequestHandlers,
-} from "./types.js";
+import type { GatewayRequestHandlerOptions, GatewayRequestHandlers } from "./types.js";
 import { defineValidatedGatewayHandler, type Validator } from "./validation.js";
 
 const ROLE_ADMIN_METHODS = ["config.patch", "users.setRole"] as const;
-const UNKNOWN_SHARING_ACTOR_STORAGE_REF = "actor-evidence:unknown";
-const UNATTRIBUTED_SHARING_ACTOR_STORAGE_REF = "actor-evidence:unattributed";
-const LEGACY_SYNTHETIC_SHARING_ACTOR_STORAGE_REFS = new Set(["local-operator", "operator.admin"]);
-
-function actorIdentity(client: GatewayClient | null): SharingActorFacts {
-  const principal = gatewayClientSessionCreator(client);
-  if (principal) {
-    return { state: "present", actor: principal };
-  }
-  return getGatewayLocalUserIngress(client)?.facts.invoker?.state === "unknown"
-    ? { state: "unknown" }
-    : { state: "absent" };
-}
-
-function sharingActorStorageRef(facts: SharingActorFacts): string {
-  return facts.state === "present"
-    ? facts.actor.id
-    : facts.state === "unknown"
-      ? UNKNOWN_SHARING_ACTOR_STORAGE_REF
-      : UNATTRIBUTED_SHARING_ACTOR_STORAGE_REF;
-}
-
-function projectSessionMemberEvidence(member: StoredSessionMember): SessionMemberEvidence {
-  const common = {
-    identityId: member.identityId,
-    addedAt: member.addedAt,
-    ...(member.access !== undefined ? { access: member.access } : {}),
-  };
-  if (member.addedBy === UNKNOWN_SHARING_ACTOR_STORAGE_REF) {
-    return { ...common, addedByState: "unknown" };
-  }
-  if (
-    member.addedBy === UNATTRIBUTED_SHARING_ACTOR_STORAGE_REF ||
-    LEGACY_SYNTHETIC_SHARING_ACTOR_STORAGE_REFS.has(member.addedBy)
-  ) {
-    return common;
-  }
-  return { ...common, addedBy: member.addedBy };
-}
 
 function projectLegacySessionMember(member: SessionMemberEvidence): SessionMember | null {
   if (!member.addedBy) {
@@ -408,13 +368,14 @@ function createSessionMemberMutationHandler(
               addedAt: now,
               ...(grant.value ? { access: grant.value } : {}),
               expectedEntry: sharingExpectedEntry(current),
+              replaceExisting: true,
             },
             assertGrantCurrent,
           );
-          if (!added.inserted) {
+          if (!added.inserted && !added.updated) {
             return;
           }
-          grantedAccess = grant.value;
+          grantedAccess = added.member.access;
         } else {
           const person = sessionMemberProfileId(params.identityId);
           await clearParticipantSessionToolGrants(current, person, access.assertCurrent);
