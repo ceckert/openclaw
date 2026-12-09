@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { isMainThread } from "node:worker_threads";
+import { assertLegacyCronCustodyConverted } from "../cron/store/migration-legacy.js";
 import { prepareClientCredentialMigration } from "../infra/client-credential-migration.js";
 import type { ClientCredentialCustody } from "../infra/client-credential-store.js";
 import { recordSqliteDatabaseIntegrity } from "../infra/sqlite-database-admission.js";
@@ -121,6 +122,7 @@ export function ensureOpenClawStateRuntimeSchema(
       () => {
         assertOpenClawStateWriteAllowed({ database: db, databasePath: pathname, env });
         assertSupportedStateSchemaVersion(db, pathname);
+        assertLegacyCronCustodyConverted(db, pathname);
         if (initializeNativeOnly && !isUninitializedNativeStartupDatabase(db)) {
           return [];
         }
