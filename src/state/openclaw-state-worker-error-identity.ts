@@ -56,6 +56,7 @@ import {
 } from "../plugin-state/plugin-state-error.js";
 import { SecretStoreValidationError } from "../secrets/store/secret-store-validation-error.js";
 import { ModelSelectionLockedError } from "../sessions/model-selection-error.js";
+import { AgentDeletionPendingError } from "../sessions/session-agent-work-admission-error.js";
 import { SkillUploadRequestError } from "../skills/lifecycle/upload-store-error.js";
 import { SkillLibraryError, type SkillLibraryErrorCode } from "../skills/skill-library-error.js";
 import { OpenClawAgentDatabaseMediaMigrationRequiredError } from "./openclaw-agent-db-migration-required.js";
@@ -69,6 +70,7 @@ function messageOnlyErrors<K extends string>(errors: Record<K, new (message: str
 }
 
 const MESSAGE_ONLY_ERRORS = messageOnlyErrors({
+  "agent-deletion-pending": AgentDeletionPendingError,
   "worktree-source-changed": SessionWorktreeSourceChangedError,
   "model-account-authority": ModelAccountConnectAuthorityError,
   "duplicate-agent": DuplicateAgentError,
