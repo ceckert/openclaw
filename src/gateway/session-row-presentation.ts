@@ -315,7 +315,7 @@ export function prepareProjectedSessionPresentation(
   const readLinkedEntry = prepareLinkedSessionEntryFilter(
     projection,
     entryFilter,
-    sharing.sessionCap === "invited" ? sharing.identity?.id : undefined,
+    sharing.checksMembership ? sharing.identity?.id : undefined,
   );
   const canReadLinkedEntry: typeof readLinkedEntry = (key, entry, agentId, storePath) => {
     const owner = agentId ? undefined : resolveRequestedSessionAgentId(cfg, key, undefined, "read");
@@ -795,7 +795,7 @@ export function prepareProjectedSessionPresentation(
       }
       if (!view.selection || view.activityFacetRevision !== activityFacetRevision) {
         view.selection = undefined;
-        view.invited = entryFilter !== undefined && sharing.sessionCap === "invited";
+        view.invited = entryFilter !== undefined && sharing.checksMembership;
         view.selectedAt = now;
         let result: SessionEntrySelection;
         try {
