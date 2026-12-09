@@ -558,6 +558,10 @@ entrypoint for third-party plugins. See the
 [native SQLite migration](/plugins/sdk-migration/how-to-migrate#replace-native-sqlite-runtime-writes)
 and [Database schemas](/reference/database-schemas).
 
+Completed private shadow cleanup calls `retireSqliteDatabaseAdmissionForPath`
+after joining its native connections and workers, before removing the file.
+Closing a connection alone retains the host's file-identity descriptor.
+
 SessionManager `appendModelChange` and `appendThinkingLevelChange` return
 promises for their committed entry IDs, and AgentSession and extension
 `setThinkingLevel` return `Promise<void>`. Await them before using the new model
