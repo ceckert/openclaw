@@ -1845,17 +1845,7 @@ describe("gateway hot reload model state", () => {
         hasPendingModelRuntimeReload: handlers.hasPendingModelRuntimeReload,
       });
       // This unit scenario injects a stable config owner; lease custody has separate integration proof.
-      const ownership: Parameters<typeof managed.onHotReload>[2] = {
-        isCurrent: () => true,
-        hasNewerSourceObservation: () => false,
-        checkpoint: async () => {},
-        withRestartPreparation: async (run) => await run(ownership),
-        markRuntimeCommitted: vi.fn(),
-        publishRuntimeEnv: vi.fn(),
-        commitRuntimeEnv: vi.fn(),
-        rollbackRuntimeEnv: vi.fn(),
-        reapplyRuntimeOverlays: (config) => config,
-      };
+      const ownership = createStableReloadOwnership();
       try {
         const reload = managed.onHotReload(
           createCronRestartPlan(),

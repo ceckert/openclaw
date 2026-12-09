@@ -45,6 +45,7 @@ export function createStableReloadOwnership(
 ): GatewayConfigReloadTransactionOwnership {
   const ownership: GatewayConfigReloadTransactionOwnership = {
     isCurrent: () => true,
+    hasNewerSourceObservation: () => false,
     checkpoint: async () => {},
     withRestartPreparation: async (run) => await run(ownership),
     markRuntimeCommitted,
