@@ -33,6 +33,7 @@ export type AgentSchemaInspectionInput = {
   supportedVersion: number;
   verifyCurrentSchemaShape?: boolean;
   inspectOwnership?: boolean;
+  expectedPostgresIdentity?: { storeId: string; namespace: string };
   requireStartupMigrationReadiness?: boolean;
   allowClosedWal?: boolean;
   snapshotAfterClosedWalFailure?: boolean;
