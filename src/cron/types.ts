@@ -349,6 +349,7 @@ export type CronJob = CronJobBase<
   state: CronJobState;
 };
 
+/** Store-only proof outside the CronJob type; Gateway reads return it to operator callers only. */
 export type CronToolsAllowProvenance =
   | {
       version: 1;
