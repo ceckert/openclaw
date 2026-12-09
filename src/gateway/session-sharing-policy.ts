@@ -36,6 +36,7 @@ import type { GatewayClient, SessionMutationAuthorization } from "./server-metho
 import { isSessionCreatorProfile, prepareSessionCreatorProfile } from "./session-creator.js";
 import { resolveSessionMemberAccess } from "./session-member-access.js";
 import { prepareSessionMemberProfile } from "./session-member-profile.js";
+import { isChannelSessionMember } from "./session-sharing-channel-member.js";
 import {
   captureSessionSharingMemoryFacts,
   readSessionSharingMemoryFacts,
@@ -59,6 +60,7 @@ import {
 import { findCanonicalStoreMatch } from "./session-utils-store-selection.js";
 import type { GatewaySessionStoreTargetWithStore } from "./session-utils-store.types.js";
 
+export { isChannelSessionMember } from "./session-sharing-channel-member.js";
 export type {
   PreparedSessionMutationFacts,
   SessionSharingTarget,
@@ -387,7 +389,9 @@ export function prepareSessionSharingRole(
       return "member";
     }
     if (sessionCap === "none") {
-      return "viewer";
+      return isChannelSessionMember({ target, identityId: identity.id, isMember })
+        ? "member"
+        : "viewer";
     }
     if (isMember === undefined) {
       throw new SessionMutationFactsUnavailableError();
@@ -570,6 +574,7 @@ export function authorizePreparedSessionMutation(
       scopes: params.client?.connect.scopes ?? [],
       creator: role === "owner",
       admin: role === "admin",
+      admittedChannelMember: cap.value === "none" && role === "member",
       member,
       visibility: resolveSessionVisibility(target.entry),
       incognito: target.entry.incognito,
@@ -665,7 +670,7 @@ export function authorizeSessionSharingTarget(
     : params.cfg && operatorSessionCap(params.client, params.cfg);
   const role = prepared?.role ?? resolveSessionSharingRole(params, { value: sessionCap });
   if (
-    (sessionCap === "none" && role !== "owner" && role !== "admin") ||
+    (sessionCap === "none" && role === "viewer") ||
     (sessionCap === "invited" && role === "viewer")
   ) {
     return hiddenSessionNotFound(params.target.canonicalKey);
@@ -685,6 +690,7 @@ export function authorizeSessionSharingTarget(
       scopes: params.client?.connect.scopes ?? [],
       creator: role === "owner",
       admin: role === "admin",
+      admittedChannelMember: sessionCap === "none" && role === "member",
       member: { present: role === "member", access: params.memberAccess },
       visibility,
       incognito:
