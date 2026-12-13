@@ -51,6 +51,7 @@ import { isSessionCreatorProfile } from "./session-creator.js";
 import { resolveSessionMemberAccess } from "./session-member-access.js";
 import { readSessionMemberFacts } from "./session-member-profile.js";
 import { resolveRequestedSessionAgentId } from "./session-request-agent.js";
+import { isChannelSessionMember } from "./session-sharing-channel-member.js";
 import type { SessionSharingTarget } from "./session-sharing-policy.js";
 import {
   isSameSessionSharingTarget,
@@ -242,12 +243,18 @@ export function createHumanMentionPolicy(params: {
       return profile;
     }
     const visibility = resolveSessionVisibility(target.entry);
+    const member = readSessionMemberFacts(profile.profileId, target);
     const access = resolveSessionMemberAccess({
       policy,
       scopes,
       creator: isSessionCreatorProfile(target.entry.createdActor, profile.profileId),
       admin: false,
-      member: readSessionMemberFacts(profile.profileId, target),
+      member,
+      admittedChannelMember: isChannelSessionMember({
+        target: { canonicalKey: target.sessionKey ?? "", entry: target.entry },
+        identityId: profile.profileId,
+        isMember: member.present,
+      }),
       visibility,
       incognito: target.entry.incognito,
     });
