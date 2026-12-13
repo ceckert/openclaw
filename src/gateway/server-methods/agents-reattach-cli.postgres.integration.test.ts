@@ -21,7 +21,6 @@ import {
 import { withOpenClawTestState } from "../../test-utils/openclaw-test-state.js";
 import { acquireTestPortBlock } from "../../test-utils/port-claims.js";
 import { cleanupSessionStateForTest } from "../../test-utils/session-state-cleanup.js";
-import { VERSION } from "../../version.js";
 import { startGatewayServer } from "../server.js";
 import { connectGatewayClient, disconnectGatewayClient } from "../test-helpers.e2e.js";
 import { deletionGatewayEnv } from "./agents-delete.fixture.test-support.js";
@@ -329,18 +328,14 @@ it.skipIf(!connection)(
           const added = await cli.run(args);
           stage("canonical retained-store CLI result", added);
           expect(remember("traveler")).toEqual(originalEngine);
-          // The existing config writer stamps its auto-managed metadata fields.
-          // All authored values, including the complete roster, must remain exact.
           expect(JSON.parse(await fs.readFile(state.configPath, "utf8"))).toEqual({
             ...JSON.parse(authoredConfig),
             meta: {
               migrations: {
                 modelPolicyAllowlist: true,
-                utilityModelSeparation: true,
                 skillWorkshopPlugin: true,
                 skillLibraryToolSplit: true,
               },
-              lastTouchedVersion: VERSION,
             },
           });
           // Positive Native success is required; a duplicate-error side effect is not a receipt.
