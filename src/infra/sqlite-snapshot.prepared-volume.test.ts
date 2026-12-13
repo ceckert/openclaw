@@ -44,11 +44,7 @@ it("publishes a prepared SQLite image when overlay file and directory device met
   let projected = false;
   vi.spyOn(fs, "lstat").mockImplementation(async (...args) => {
     const stat = await lstat(...args);
-    if (
-      !projected &&
-      String(args[0]) === path.dirname(prepared.path) &&
-      typeof stat.dev === "bigint"
-    ) {
+    if (String(args[0]) === path.dirname(prepared.path) && typeof stat.dev === "bigint") {
       stat.dev += 1n;
       projected = true;
     }
@@ -57,6 +53,7 @@ it("publishes a prepared SQLite image when overlay file and directory device met
 
   await prepared.publish();
   expect(projected).toBe(true);
+  await expect(fs.lstat(path.dirname(prepared.path))).rejects.toMatchObject({ code: "ENOENT" });
   expect(await fs.readFile(targetPath)).toEqual(bytes);
   expect(await fs.readFile(sourcePath)).toEqual(bytes);
 });

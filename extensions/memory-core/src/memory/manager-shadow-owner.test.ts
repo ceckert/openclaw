@@ -57,15 +57,23 @@ const replace = (owner: MemoryIndexDatabase) =>
 
 describe("private shadow admission", () => {
   it("retires a completed shadow's creation descriptor without retiring the canonical database", async () => {
-    const descriptors = new Map<string, number>();
-    const open = fsSync.openSync;
-    vi.spyOn(fsSync, "openSync").mockImplementation((file, flags, mode) => {
-      const descriptor = open(file, flags, mode);
-      if (typeof file === "string" && flags === "wx") {
-        descriptors.set(file, descriptor);
-      }
-      return descriptor;
-    });
+    const asyncStats = vi.spyOn(fsSync, "fstat");
+    const syncStats = vi.spyOn(fsSync, "fstatSync");
+    function descriptorFor(filename: string) {
+      const file = fsSync.statSync(filename, { bigint: true });
+      const candidates = [...asyncStats.mock.calls, ...syncStats.mock.calls];
+      return candidates.find(([fd]) => {
+        try {
+          const current = fsSync.fstatSync(fd, { bigint: true });
+          return current.dev === file.dev && current.ino === file.ino;
+        } catch (error) {
+          if (error instanceof Error && "code" in error && error.code === "EBADF") {
+            return false;
+          }
+          throw error;
+        }
+      })?.[0];
+    }
     const owner = await createShadow(
       "openclaw-agent.sqlite.memory-reindex-11111111-2222-3333-4444-555555555555",
     );
@@ -74,8 +82,8 @@ describe("private shadow admission", () => {
     const canonical = sqliteRuntime.openNodeSqliteDatabase(canonicalPath);
     try {
       canonical.exec("CREATE TABLE proof (value INTEGER); INSERT INTO proof VALUES (42)");
-      const shadowDescriptor = descriptors.get(shadowPath);
-      const canonicalDescriptor = descriptors.get(canonicalPath);
+      const shadowDescriptor = descriptorFor(shadowPath);
+      const canonicalDescriptor = descriptorFor(canonicalPath);
       expect(shadowDescriptor).toBeDefined();
       expect(canonicalDescriptor).toBeDefined();
       expect(fsSync.fstatSync(shadowDescriptor!).isFile()).toBe(true);
