@@ -140,7 +140,7 @@ it.each([
     if (cleanupCompleted) {
       if (deleteFiles) {
         expect(result.warnings).toEqual([
-          `Skipped agent database migration for ${deletedPath}: Error: OpenClaw agent database is unavailable while agent ${deletedId} is deleted.`,
+          `Skipped agent database migration: Error: OpenClaw agent database is unavailable while agent ${deletedId} is deleted. Database: ${deletedPath}`,
         ]);
         expect(result.warningDisposition).toBeUndefined();
       } else {
