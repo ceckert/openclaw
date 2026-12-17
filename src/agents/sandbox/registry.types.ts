@@ -4,6 +4,7 @@ export type SandboxRegistryEntry = {
   containerName: string;
   backendId?: string;
   backendTarget?: SandboxContainerEngineTarget;
+  backendMetadata?: Record<string, string>;
   runtimeLabel?: string;
   sessionKey: string;
   createdAtMs: number;
