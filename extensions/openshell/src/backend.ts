@@ -35,7 +35,13 @@ import {
 import { safeParseJson } from "openclaw/plugin-sdk/text-utility-runtime";
 import type { OpenShellFsBridgeContext, OpenShellSandboxBackend } from "./backend.types.js";
 import { createOpenShellSshSession, runOpenShellCli, type OpenShellExecContext } from "./cli.js";
-import { resolveOpenShellPluginConfig, type ResolvedOpenShellPluginConfig } from "./config.js";
+import {
+  buildOpenShellBackendMetadata,
+  resolveOpenShellPlacementMetadata,
+  resolveOpenShellPluginConfig,
+  resolveOpenShellPluginConfigForAgent,
+  type ResolvedOpenShellPluginConfig,
+} from "./config.js";
 import {
   hasTrustedOpenShellCreationSource,
   withOpenShellCreationSource,
@@ -77,8 +83,9 @@ type OpenShellWorkspaceLease = {
 
 type StagedWorkspaceUpload = { publish: () => Promise<void> };
 
+const MAX_OPEN_SHELL_DETACHED_CREATE_SUPPORT_ENTRIES = 128;
 const openShellWorkspaceOperations = new Map<string, Promise<void>>();
-let openShellDetachedCreateSupport: { key: string; promise: Promise<boolean> } | undefined;
+const openShellDetachedCreateSupport = new Map<string, Promise<boolean>>();
 const REMOTE_MANAGED_ROOTS_EMPTY_SCRIPT =
   'for root in "$@"; do if [ -d "$root" ] && [ -n "$(ls -A "$root")" ]; then printf "1\\n"; exit 0; fi; done; printf "0\\n"';
 const OPEN_SHELL_GUEST_MUTATION_PYTHON = `
@@ -164,6 +171,10 @@ export function createOpenShellSandboxBackendFactory(
     if ((createParams.cfg.docker.binds?.length ?? 0) > 0) {
       throw new Error("OpenShell sandbox backend does not support sandbox.docker.binds.");
     }
+    const effectivePluginConfig = resolveOpenShellPluginConfigForAgent(
+      params.pluginConfig,
+      createParams.agentId,
+    );
     const { sandboxName, legacyRuntimeAdopted } = resolveOpenShellSandboxName({
       scopeKey: createParams.scopeKey,
       registeredRuntimeIds: createParams.registeredRuntimeIds,
@@ -171,12 +182,61 @@ export function createOpenShellSandboxBackendFactory(
     const impl = new OpenShellSandboxBackendImpl({
       config: params.config,
       createParams,
-      execContext: { config: params.pluginConfig, sandboxName },
+      execContext: { config: effectivePluginConfig, sandboxName },
       legacyRuntimeAdopted,
-      remoteWorkspaceDir: params.pluginConfig.remoteWorkspaceDir,
-      remoteAgentWorkspaceDir: params.pluginConfig.remoteAgentWorkspaceDir,
+      remoteWorkspaceDir: effectivePluginConfig.remoteWorkspaceDir,
+      remoteAgentWorkspaceDir: effectivePluginConfig.remoteAgentWorkspaceDir,
     });
     return impl.asHandle();
+  };
+}
+
+function resolveOpenShellManagerExecConfig(params: {
+  config: OpenClawConfig;
+  fallback: ResolvedOpenShellPluginConfig;
+  entry: Parameters<SandboxBackendManager["describeRuntime"]>[0]["entry"];
+  agentId?: string;
+}): {
+  execConfig: ResolvedOpenShellPluginConfig;
+  desiredConfig: ResolvedOpenShellPluginConfig | null;
+  placementMatched: boolean;
+} {
+  const basePluginConfig = resolveOpenShellPluginConfigFromConfig(params.config, params.fallback);
+  const placement = resolveOpenShellPlacementMetadata(params.entry.backendMetadata, {
+    requireIsolatedWorkspace: basePluginConfig.requireIsolatedWorkspace,
+    runtimeId: params.entry.containerName,
+  });
+  let desiredConfig: ResolvedOpenShellPluginConfig | null = null;
+  try {
+    desiredConfig = resolveOpenShellPluginConfigForAgent(basePluginConfig, params.agentId);
+  } catch (error) {
+    if (!placement) {
+      throw error;
+    }
+  }
+  if (!placement) {
+    return {
+      execConfig: desiredConfig ?? basePluginConfig,
+      desiredConfig,
+      placementMatched: true,
+    };
+  }
+  const { agentOverrides: _agentOverrides, ...baseWithoutOverrides } = basePluginConfig;
+  const execConfig: ResolvedOpenShellPluginConfig = {
+    ...baseWithoutOverrides,
+    workspace: placement.workspace,
+    gateway: placement.gateway,
+    gatewayEndpoint: placement.gatewayEndpoint,
+  };
+  const placementMatched =
+    desiredConfig !== null &&
+    placement.workspace === desiredConfig.workspace &&
+    placement.gateway === desiredConfig.gateway &&
+    placement.gatewayEndpoint === desiredConfig.gatewayEndpoint;
+  return {
+    execConfig,
+    desiredConfig,
+    placementMatched,
   };
 }
 
@@ -184,26 +244,40 @@ export function createOpenShellSandboxBackendManager(params: {
   pluginConfig: ResolvedOpenShellPluginConfig;
 }): SandboxBackendManager {
   return {
-    async describeRuntime({ entry, config }) {
+    async describeRuntime({ entry, config, agentId }) {
+      const { execConfig, desiredConfig, placementMatched } = resolveOpenShellManagerExecConfig({
+        config,
+        fallback: params.pluginConfig,
+        entry,
+        agentId,
+      });
       const execContext: OpenShellExecContext = {
-        config: resolveOpenShellPluginConfigFromConfig(config, params.pluginConfig),
+        config: execConfig,
         sandboxName: entry.containerName,
       };
       const result = await runOpenShellCli({
         context: execContext,
         args: ["sandbox", "get", entry.containerName, "--output", "json"],
       });
-      const configuredSource = execContext.config.from;
       return {
         running: result.code === 0 && parseOpenShellSandboxPhase(result.stdout) === "Ready",
         actualConfigLabel: entry.image,
         configLabelMatch:
-          entry.image === configuredSource && hasTrustedOpenShellCreationSource(result.stdout),
+          desiredConfig !== null &&
+          placementMatched &&
+          entry.image === desiredConfig.from &&
+          hasTrustedOpenShellCreationSource(result.stdout),
       };
     },
-    async removeRuntime({ entry, config }) {
+    async removeRuntime({ entry, config, agentId }) {
+      const { execConfig } = resolveOpenShellManagerExecConfig({
+        config,
+        fallback: params.pluginConfig,
+        entry,
+        agentId,
+      });
       const execContext: OpenShellExecContext = {
-        config: resolveOpenShellPluginConfigFromConfig(config, params.pluginConfig),
+        config: execConfig,
         sandboxName: entry.containerName,
       };
       const result = await runOpenShellCli({
@@ -241,6 +315,7 @@ class OpenShellSandboxBackendImpl {
       this.params.execContext.config.mode === "mirror"
         ? this.runWorkspaceOperation(() => this.runRemoteShellScript(command), command.signal)
         : this.runRemoteShellScript(command);
+    const backendMetadata = buildOpenShellBackendMetadata(this.params.execContext.config);
     const handle: OpenShellSandboxBackend = {
       id: "openshell",
       runtimeId: this.params.execContext.sandboxName,
@@ -250,6 +325,7 @@ class OpenShellSandboxBackendImpl {
       mode: this.params.execContext.config.mode,
       configLabel: this.params.execContext.config.from,
       configLabelKind: "Source",
+      ...(backendMetadata ? { backendMetadata } : {}),
       workdirValidation: "backend",
       validateWorkdir: async (workdir) => await this.validateWorkdir(workdir),
       workdirRoots: [this.params.remoteWorkspaceDir, this.params.remoteAgentWorkspaceDir],
@@ -786,11 +862,17 @@ class OpenShellSandboxBackendImpl {
       config.gateway ?? "",
       config.workspace ?? process.env.OPENSHELL_WORKSPACE ?? "",
     ]);
-    let support =
-      openShellDetachedCreateSupport?.key === cliIdentity
-        ? openShellDetachedCreateSupport.promise
-        : undefined;
-    if (!support) {
+    let support = openShellDetachedCreateSupport.get(cliIdentity);
+    if (support) {
+      openShellDetachedCreateSupport.delete(cliIdentity);
+      openShellDetachedCreateSupport.set(cliIdentity, support);
+    } else {
+      if (openShellDetachedCreateSupport.size >= MAX_OPEN_SHELL_DETACHED_CREATE_SUPPORT_ENTRIES) {
+        const oldestKey = openShellDetachedCreateSupport.keys().next().value;
+        if (oldestKey !== undefined) {
+          openShellDetachedCreateSupport.delete(oldestKey);
+        }
+      }
       support = (async () => {
         const result = await this.runCli(
           ["sandbox", "create", "--help"],
@@ -798,13 +880,13 @@ class OpenShellSandboxBackendImpl {
         );
         return /^\s*--detach(?:\s|$)/mu.test(result.stdout);
       })();
-      openShellDetachedCreateSupport = { key: cliIdentity, promise: support };
+      openShellDetachedCreateSupport.set(cliIdentity, support);
     }
     try {
       return await support;
     } catch (error) {
-      if (openShellDetachedCreateSupport?.promise === support) {
-        openShellDetachedCreateSupport = undefined;
+      if (openShellDetachedCreateSupport.get(cliIdentity) === support) {
+        openShellDetachedCreateSupport.delete(cliIdentity);
       }
       throw error;
     }

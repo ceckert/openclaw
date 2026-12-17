@@ -219,6 +219,7 @@ export async function createSandboxBackend(
     lastUsedAtMs: Date.now(),
     image: backend.configLabel ?? params.cfg.docker.image,
     configLabelKind: backend.configLabelKind ?? "Image",
+    ...(backend.backendMetadata ? { backendMetadata: { ...backend.backendMetadata } } : {}),
   });
   if (!reserveRuntimeId) {
     assertRuntimeCurrent?.();
