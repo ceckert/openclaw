@@ -302,10 +302,15 @@ export function sameSandboxRegistryGeneration(
 }
 
 function containerEntryToRow(entry: SandboxRegistryEntry, existing?: SandboxRegistryEntry | null) {
+  const backendMetadata = normalizeSandboxBackendMetadata(
+    existing?.backendMetadata ?? entry.backendMetadata,
+  );
+  const { backendMetadata: _entryMetadata, ...entryRest } = entry;
   const next: SandboxRegistryEntry = {
-    ...entry,
+    ...entryRest,
     backendId: entry.backendId ?? existing?.backendId,
     backendTarget: entry.backendTarget ?? existing?.backendTarget,
+    ...(backendMetadata ? { backendMetadata } : {}),
     runtimeLabel: entry.runtimeLabel ?? existing?.runtimeLabel,
     createdAtMs: existing?.createdAtMs ?? entry.createdAtMs,
     image: existing?.image ?? entry.image,
@@ -438,12 +443,28 @@ export function rowToBrowserEntry(
   };
 }
 
+function normalizeSandboxBackendMetadata(value: unknown): Record<string, string> | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const normalized: Record<string, string> = {};
+  for (const [key, entryValue] of Object.entries(value)) {
+    if (typeof entryValue === "string") {
+      normalized[key] = entryValue;
+    }
+  }
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
+}
+
 function normalizeSandboxRegistryEntry(entry: SandboxRegistryEntry): SandboxRegistryEntry {
   if (entry.workspaceSource !== undefined && entry.workspaceSource !== "managed-worktree") {
     throw new Error("Invalid sandbox workspace ownership marker; runtime custody retained.");
   }
+  const { backendMetadata: rawBackendMetadata, ...rest } = entry;
+  const backendMetadata = normalizeSandboxBackendMetadata(rawBackendMetadata);
   return {
-    ...entry,
+    ...rest,
+    ...(backendMetadata ? { backendMetadata } : {}),
     backendId: entry.backendId?.trim() || "docker",
     runtimeLabel: entry.runtimeLabel?.trim() || entry.containerName,
     configLabelKind: entry.configLabelKind?.trim() || "Image",
