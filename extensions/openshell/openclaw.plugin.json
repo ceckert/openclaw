@@ -44,6 +44,15 @@
       ]
     },
     {
+      "id": "agent-isolation",
+      "title": "Multi-agent isolation",
+      "order": 35,
+      "properties": [
+        "requireIsolatedWorkspace",
+        "agentOverrides"
+      ]
+    },
+    {
       "id": "worker-inference",
       "title": "Worker inference",
       "order": 40,
@@ -213,6 +222,57 @@
       "autoProviders": {
         "type": "boolean"
       },
+      "requireIsolatedWorkspace": {
+        "type": "boolean"
+      },
+      "agentOverrides": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "properties": {
+            "gateway": {
+              "type": "string",
+              "minLength": 1
+            },
+            "gatewayEndpoint": {
+              "type": "string",
+              "minLength": 1
+            },
+            "workspace": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 19,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            },
+            "from": {
+              "type": "string",
+              "minLength": 1
+            },
+            "policy": {
+              "type": "string",
+              "minLength": 1
+            },
+            "providers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "autoProviders": {
+              "type": "boolean"
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "mirror",
+                "remote"
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
       "remoteWorkspaceDir": {
         "type": "string",
         "minLength": 1,
@@ -272,6 +332,16 @@
     "autoProviders": {
       "label": "Auto-create Providers",
       "help": "When enabled, pass --auto-providers during sandbox create.",
+      "advanced": true
+    },
+    "requireIsolatedWorkspace": {
+      "label": "Require Isolated Workspace",
+      "help": "Fail closed unless each agent matches a non-default agentOverrides workspace, and forbid autoProviders.",
+      "advanced": true
+    },
+    "agentOverrides": {
+      "label": "Per-Agent Overrides",
+      "help": "Optional per-agent OpenShell overrides for workspace, gateway, gatewayEndpoint, from image, policy, providers, autoProviders, and mode.",
       "advanced": true
     },
     "remoteWorkspaceDir": {

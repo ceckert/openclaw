@@ -323,6 +323,8 @@ async function resolveSandboxContextWithAuthority(
               {
                 sessionKey: rawSessionKey,
                 scopeKey,
+                ...(runtime.agentId ? { agentId: runtime.agentId } : {}),
+                ...(runtime.isolationSubject ? { isolationSubject: runtime.isolationSubject } : {}),
                 workspaceDir,
                 ...(localWorkspace
                   ? {
@@ -535,6 +537,10 @@ export async function prepareSandboxWorkspaceForSession(
         cfg,
         sessionKey: rawSessionKey,
         scopeKey,
+        ...(selected.runtime.agentId ? { agentId: selected.runtime.agentId } : {}),
+        ...(selected.runtime.isolationSubject
+          ? { isolationSubject: selected.runtime.isolationSubject }
+          : {}),
         workspaceDir,
         agentWorkspaceDir,
         skillsWorkspaceDir: workspace.skillsWorkspaceDir,
