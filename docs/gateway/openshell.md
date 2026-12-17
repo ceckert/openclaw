@@ -115,14 +115,11 @@ runtime.
 
 This is the most important OpenShell decision.
 
-OpenShell also has a control-plane resource named a **workspace**. That is
-separate from the filesystem workspace described below: it scopes sandboxes,
-providers, policies, inference routes, and membership. Set
-`plugins.entries.openshell.config.workspace` to use an existing non-default
-OpenShell workspace. The plugin does not create OpenShell workspaces or manage
-their membership. When this setting is unset, the plugin preserves the
-OpenShell CLI's ambient `OPENSHELL_WORKSPACE` selection, or the CLI's `default`
-fallback when no ambient selection exists.
+OpenShell also has a control-plane **workspace** (separate from the filesystem
+workspace below) that scopes sandboxes, providers, policies, and inference
+routes. Set `plugins.entries.openshell.config.workspace` (or per-agent
+`agentOverrides`) to select an existing OpenShell workspace; when unset, the
+plugin preserves ambient `OPENSHELL_WORKSPACE` (or `default`).
 
 ### mirror (default)
 
@@ -200,21 +197,23 @@ Editing files on the host outside OpenClaw after the initial seed is invisible t
 
 All OpenShell config lives under `plugins.entries.openshell.config`:
 
-| Key                       | Type                     | Default       | Description                                                                            |
-| ------------------------- | ------------------------ | ------------- | -------------------------------------------------------------------------------------- |
-| `mode`                    | `"mirror"` or `"remote"` | `"mirror"`    | Workspace sync mode                                                                    |
-| `command`                 | `string`                 | `"openshell"` | Path or name of the `openshell` CLI                                                    |
-| `from`                    | `string`                 | `"openclaw"`  | Sandbox source for first-time create                                                   |
-| `gateway`                 | `string`                 | unset         | OpenShell gateway name (top-level `--gateway`)                                         |
-| `gatewayEndpoint`         | `string`                 | unset         | OpenShell gateway endpoint (top-level `--gateway-endpoint`)                            |
-| `workspace`               | `string`                 | unset         | Existing OpenShell workspace used for every CLI operation                              |
-| `policy`                  | `string`                 | unset         | Path to a sandbox policy YAML file on the OpenClaw Gateway host                        |
-| `providers`               | `string[]`               | `[]`          | Provider names attached at sandbox creation (deduped, one `--provider` flag per entry) |
-| `gpu`                     | `boolean`                | `false`       | Request GPU resources (`--gpu`)                                                        |
-| `autoProviders`           | `boolean`                | `true`        | Pass `--auto-providers` (or `--no-auto-providers` when false) during create            |
-| `remoteWorkspaceDir`      | `string`                 | `"/sandbox"`  | Primary writable workspace inside the sandbox                                          |
-| `remoteAgentWorkspaceDir` | `string`                 | `"/agent"`    | Agent workspace mount path (read-only when workspace access is not `rw`)               |
-| `timeoutSeconds`          | `number`                 | `120`         | Timeout for `openshell` CLI operations                                                 |
+| Key                        | Type                     | Default       | Description                                                                                                             |
+| -------------------------- | ------------------------ | ------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `mode`                     | `"mirror"` or `"remote"` | `"mirror"`    | Workspace sync mode                                                                                                     |
+| `command`                  | `string`                 | `"openshell"` | Path or name of the `openshell` CLI                                                                                     |
+| `from`                     | `string`                 | `"openclaw"`  | Sandbox source for first-time create                                                                                    |
+| `gateway`                  | `string`                 | unset         | OpenShell gateway name (top-level `--gateway`)                                                                          |
+| `gatewayEndpoint`          | `string`                 | unset         | OpenShell gateway endpoint (top-level `--gateway-endpoint`)                                                             |
+| `workspace`                | `string`                 | unset         | Existing OpenShell workspace used for every CLI operation                                                               |
+| `policy`                   | `string`                 | unset         | Path to a sandbox policy YAML file on the OpenClaw Gateway host                                                         |
+| `providers`                | `string[]`               | `[]`          | Provider names attached at sandbox creation (deduped, one `--provider` flag per entry)                                  |
+| `gpu`                      | `boolean`                | `false`       | Request GPU resources (`--gpu`)                                                                                         |
+| `autoProviders`            | `boolean`                | `true`        | Pass `--auto-providers` (defaults to `false` and forbids `true` with `requireIsolatedWorkspace`)                        |
+| `requireIsolatedWorkspace` | `boolean`                | `false`       | Require a non-default `agentOverrides` workspace per agent and reject `autoProviders: true`                             |
+| `agentOverrides`           | `Record<string, object>` | unset         | Per-agent overrides (`gateway`, `gatewayEndpoint`, `workspace`, `from`, `policy`, `providers`, `autoProviders`, `mode`) |
+| `remoteWorkspaceDir`       | `string`                 | `"/sandbox"`  | Primary writable workspace inside the sandbox                                                                           |
+| `remoteAgentWorkspaceDir`  | `string`                 | `"/agent"`    | Agent workspace mount path (read-only when workspace access is not `rw`)                                                |
+| `timeoutSeconds`           | `number`                 | `120`         | Timeout for `openshell` CLI operations                                                                                  |
 
 `remoteWorkspaceDir` and `remoteAgentWorkspaceDir` must be absolute paths and
 stay under the managed roots `/sandbox` or `/agent`. Other absolute paths are
@@ -244,19 +243,16 @@ providers from credentials already available to the Gateway process. With
 `openshell --workspace <workspace-name> provider list`. Keep API keys in
 OpenShell providers rather than adding them to sandbox environment variables.
 
-`workspace` must match OpenShell's current workspace-name contract: 1-19
-lowercase alphanumeric characters or single hyphens, with no leading,
-trailing, or consecutive hyphen. Create it first with
-`openshell workspace create --name <name>`. OpenShell rejects sandbox
-operations when the selected workspace does not exist or is being deleted.
-Set it to `"default"` to override an ambient non-default OpenShell workspace
-explicitly.
-
-The setting applies to every OpenShell sandbox managed by this plugin instance.
-It cannot select different OpenShell workspaces per OpenClaw agent or session.
-Changing it does not migrate existing sandboxes. Delete OpenClaw's OpenShell
-sandboxes while the old workspace is still configured, then change the setting
-and restart the Gateway.
+`workspace` must be 1-19 lowercase alphanumeric characters or single hyphens (no
+leading, trailing, or consecutive hyphen); create it first with
+`openshell workspace create --name <name>`. Use `agentOverrides.<agentId>` to
+route agents to distinct workspaces, gateways, policies, providers, modes, or
+`--from` images (overridden `policy` and local rootfs `from` paths still require
+operator-owned file admission). Set `requireIsolatedWorkspace: true` to fail
+closed without a non-default `agentOverrides` workspace, reject
+`autoProviders: true`, and require persisted `{ workspace, gateway, gatewayEndpoint }`
+placement metadata for lifecycle operations. Changing workspace or gateway does
+not migrate existing sandboxes; recreate affected scopes.
 
 Sandbox-level settings (`mode`, `scope`, `workspaceAccess`) live under
 `agents.defaults.sandbox` like any backend. See
@@ -425,9 +421,7 @@ Recreate after changing any of:
 - `plugins.entries.openshell.config.remoteWorkspaceDir` or
   `remoteAgentWorkspaceDir`
 
-When changing the OpenShell gateway or OpenShell workspace, recreate the
-affected sandboxes while the old gateway and workspace are still selected.
-Otherwise cleanup targets the new location instead of the existing sandbox.
+When changing gateway or workspace, recreate affected sandboxes to move them; persisted placement metadata targets the original workspace during cleanup (for legacy entries without metadata, recreate while the old workspace is still selected).
 
 If OpenShell cannot delete a sandbox, OpenClaw reports the failure and keeps the
 runtime registry entry so recreation or pruning can be retried safely. Restore
@@ -515,8 +509,7 @@ filesystem must permit the writes. `sandbox.docker.network`,
 ## Current limitations
 
 - Sandbox browser is not supported on the OpenShell backend.
-- One plugin instance uses one OpenShell workspace. Per-agent or per-session
-  OpenShell workspace selection is not supported.
+- Per-agent workspace and `--from` routing uses `agentOverrides`; per-session workspace routing is not supported.
 - `sandbox.docker.binds` does not apply to OpenShell. Sandbox creation fails
   if binds are configured.
 - Docker-specific runtime knobs under `sandbox.docker.*` (other than `env`)

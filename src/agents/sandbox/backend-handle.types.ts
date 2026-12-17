@@ -57,6 +57,7 @@ export type SandboxBackendHandle = {
   env?: Record<string, string>;
   configLabel?: string;
   configLabelKind?: string;
+  backendMetadata?: Record<string, string>;
   workdirValidation?: SandboxBackendWorkdirValidation;
   validateWorkdir?: SandboxBackendWorkdirValidator;
   discardPreparedWorkdir?: SandboxBackendPreparedWorkdirDiscarder;
