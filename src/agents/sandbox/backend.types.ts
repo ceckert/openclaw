@@ -1,7 +1,7 @@
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import type { SandboxBackendHandle } from "./backend-handle.types.js";
 import type { SandboxRegistryEntry } from "./registry.js";
-import type { SandboxConfig } from "./types.js";
+import type { SandboxConfig, SandboxIsolationSubject } from "./types.js";
 
 export type SandboxBackendRuntimeInfo = {
   running: boolean;
@@ -25,6 +25,8 @@ export type SandboxBackendManager = {
 export type CreateSandboxBackendParams = {
   sessionKey: string;
   scopeKey: string;
+  agentId?: string;
+  isolationSubject?: SandboxIsolationSubject;
   registeredRuntimeIds?: readonly string[];
   runtimeId?: string;
   assertRuntimeCurrent?: () => void;
