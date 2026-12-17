@@ -101,6 +101,56 @@ describe("sandbox backend registry", () => {
     expect(read).toHaveBeenCalledOnce();
   });
 
+  it("forwards agentId and isolationSubject to custom factories and persists backendMetadata", async () => {
+    vi.spyOn(registry, "readRegisteredSandboxRuntimeIds").mockResolvedValue([]);
+    const update = vi.spyOn(registry, "updateRegistry").mockResolvedValue(undefined);
+    const factory = vi.fn<backend.SandboxBackendFactory>(async () => ({
+      id: "metadata-backend",
+      runtimeId: "rt-tenant-a",
+      runtimeLabel: "rt-tenant-a",
+      workdir: "/sandbox",
+      configLabel: "ubuntu-dev:24.04",
+      configLabelKind: "Source",
+      backendMetadata: { workspace: "ws-tenant-a", gateway: "eu-gw" },
+      buildExecSpec: async () => {
+        throw new Error("unused");
+      },
+      runShellCommand: async () => ({
+        stdout: Buffer.alloc(0),
+        stderr: Buffer.alloc(0),
+        code: 0,
+      }),
+    }));
+    registerSandboxBackend("metadata-backend", factory);
+    const params = {
+      ...paramsFor(
+        { ...resolveTestSandboxConfig(), backend: "metadata-backend" },
+        "agent:tenant-a",
+      ),
+      agentId: "tenant-a",
+      isolationSubject: { kind: "profile" as const, profileId: "tenant-a-profile" },
+    };
+
+    const handle = await backend.createSandboxBackend(params);
+
+    expect(factory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentId: "tenant-a",
+        isolationSubject: { kind: "profile", profileId: "tenant-a-profile" },
+      }),
+    );
+    expect(handle.backendMetadata).toEqual({ workspace: "ws-tenant-a", gateway: "eu-gw" });
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        containerName: "rt-tenant-a",
+        backendId: "metadata-backend",
+        image: "ubuntu-dev:24.04",
+        backendMetadata: { workspace: "ws-tenant-a", gateway: "eu-gw" },
+      }),
+      expect.any(Object),
+    );
+  });
+
   it("rechecks runtime authority after custom backend selection", async () => {
     let current = true;
     vi.spyOn(registry, "readRegisteredSandboxRuntimeIds").mockImplementation(async () => {
