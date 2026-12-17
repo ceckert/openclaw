@@ -27,7 +27,11 @@ export type {
   SandboxFsStat,
   SandboxResolvedPath,
 } from "../agents/sandbox/fs-bridge.js";
-export type { SandboxContext, SandboxSshConfig } from "../agents/sandbox/types.js";
+export type {
+  SandboxContext,
+  SandboxIsolationSubject,
+  SandboxSshConfig,
+} from "../agents/sandbox/types.js";
 export type { OpenClawConfig } from "../config/config.js";
 export type {
   OpenClawPluginToolSandbox,
