@@ -1,6 +1,12 @@
 import fsSync from "node:fs";
 import { describe, expect, it } from "vitest";
-import { createOpenShellPluginConfigSchema, resolveOpenShellPluginConfig } from "./config.js";
+import {
+  buildOpenShellBackendMetadata,
+  createOpenShellPluginConfigSchema,
+  resolveOpenShellPlacementMetadata,
+  resolveOpenShellPluginConfig,
+  resolveOpenShellPluginConfigForAgent,
+} from "./config.js";
 import { createWorkerFixture } from "./worker.test-support.js";
 
 const parse = (config: unknown) => createOpenShellPluginConfigSchema().safeParse?.(config).success;
@@ -75,5 +81,124 @@ describe("openshell plugin config", () => {
     ) as { configSchema?: unknown };
 
     expect(createOpenShellPluginConfigSchema().jsonSchema).toEqual(manifest.configSchema);
+  });
+
+  it("validates per-agent overrides and enforces requireIsolatedWorkspace invariants", () => {
+    const resolved = resolveOpenShellPluginConfig({
+      requireIsolatedWorkspace: true,
+      from: "openclaw",
+      gateway: "shared-gw",
+      agentOverrides: {
+        "tenant-a": {
+          workspace: "ws-tenant-a",
+          from: "ubuntu-dev:24.04",
+          policy: "/etc/openclaw/tenant-a.yaml",
+          providers: ["anthropic", "anthropic", "openai"],
+          mode: "remote",
+        },
+        "tenant-b": {
+          gateway: "gw-b",
+          gatewayEndpoint: "https://gw-b.example",
+          workspace: "ws-tenant-b",
+          from: "debian-ml:12",
+          providers: ["nvidia"],
+        },
+      },
+    });
+
+    expect(resolved.requireIsolatedWorkspace).toBe(true);
+    expect(resolved.autoProviders).toBe(false);
+    expect(resolved.agentOverrides?.["tenant-a"]?.providers).toEqual(["anthropic", "openai"]);
+
+    const agentA = resolveOpenShellPluginConfigForAgent(resolved, "tenant-a");
+    expect(agentA).toMatchObject({
+      gateway: "shared-gw",
+      workspace: "ws-tenant-a",
+      from: "ubuntu-dev:24.04",
+      policy: "/etc/openclaw/tenant-a.yaml",
+      providers: ["anthropic", "openai"],
+      autoProviders: false,
+      mode: "remote",
+    });
+    expect(buildOpenShellBackendMetadata(agentA)).toEqual({
+      workspace: "ws-tenant-a",
+      gateway: "shared-gw",
+    });
+
+    const agentB = resolveOpenShellPluginConfigForAgent(resolved, "tenant-b");
+    expect(agentB).toMatchObject({
+      gateway: "gw-b",
+      gatewayEndpoint: "https://gw-b.example",
+      workspace: "ws-tenant-b",
+      from: "debian-ml:12",
+      providers: ["nvidia"],
+      autoProviders: false,
+      mode: "mirror",
+    });
+    expect(buildOpenShellBackendMetadata(agentB)).toEqual({
+      workspace: "ws-tenant-b",
+      gateway: "gw-b",
+      gatewayEndpoint: "https://gw-b.example",
+    });
+
+    expect(() => resolveOpenShellPluginConfigForAgent(resolved, "tenant-missing")).toThrow(
+      /requireIsolatedWorkspace requires an explicit non-default workspace/,
+    );
+    expect(() => resolveOpenShellPluginConfigForAgent(resolved, undefined)).toThrow(
+      /requireIsolatedWorkspace requires an explicit agentId/,
+    );
+
+    expect(() =>
+      resolveOpenShellPluginConfig({ requireIsolatedWorkspace: true, autoProviders: true }),
+    ).toThrow(/autoProviders cannot be true when requireIsolatedWorkspace is enabled/);
+    expect(() =>
+      resolveOpenShellPluginConfig({
+        requireIsolatedWorkspace: true,
+        agentOverrides: {
+          "tenant-a": { workspace: "ws-tenant-a", autoProviders: true },
+        },
+      }),
+    ).toThrow(/autoProviders cannot be true when requireIsolatedWorkspace is enabled/);
+    expect(() =>
+      resolveOpenShellPluginConfig({
+        requireIsolatedWorkspace: true,
+        agentOverrides: {
+          "tenant-a": { workspace: "default" },
+        },
+      }),
+    ).toThrow(/workspace cannot be "default" when requireIsolatedWorkspace is enabled/);
+    expect(
+      parse({
+        agentOverrides: {
+          "tenant-a": { workspace: "Invalid_Workspace" },
+        },
+      }),
+    ).toBe(false);
+    expect(
+      parse({
+        agentOverrides: {
+          "Bad Agent": { workspace: "ws-a" },
+        },
+      }),
+    ).toBe(false);
+
+    expect(
+      resolveOpenShellPlacementMetadata(
+        { workspace: "ws-tenant-a", gateway: "gw-a" },
+        { requireIsolatedWorkspace: true, runtimeId: "oc-123" },
+      ),
+    ).toEqual({ workspace: "ws-tenant-a", gateway: "gw-a" });
+    expect(() =>
+      resolveOpenShellPlacementMetadata(undefined, {
+        requireIsolatedWorkspace: true,
+        runtimeId: "oc-123",
+      }),
+    ).toThrow(/missing persisted workspace placement metadata/);
+    expect(() =>
+      resolveOpenShellPlacementMetadata(
+        { workspace: "default" },
+        { requireIsolatedWorkspace: true, runtimeId: "oc-123" },
+      ),
+    ).toThrow(/requires a non-default persisted workspace/);
   });
 });
