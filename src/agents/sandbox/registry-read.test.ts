@@ -698,3 +698,41 @@ it.each(["absent", "malformed"])("reads %s registry state without mutating it", 
     expect(execute(db, row).rows).toEqual([{ entry_json: "not-json" }]);
   }
 });
+
+it("round-trips and preserves persisted backendMetadata across registry updates", async () => {
+  using _owner = acquireSandboxGatewayOwner(fixture.root);
+  const initial = containerEntry({
+    containerName: "openshell-tenant-a",
+    backendId: "openshell",
+    sessionKey: "agent:tenant-a",
+    image: "ubuntu:24.04",
+    backendMetadata: {
+      workspace: "ws-tenant-a",
+      gateway: "gw-a",
+      gatewayEndpoint: "https://gw-a.example",
+    },
+  });
+  await updateRegistry(initial);
+  await expectEntry(initial.containerName, {
+    backendId: "openshell",
+    backendMetadata: {
+      workspace: "ws-tenant-a",
+      gateway: "gw-a",
+      gatewayEndpoint: "https://gw-a.example",
+    },
+  });
+
+  await updateRegistry({
+    ...initial,
+    lastUsedAtMs: 99,
+    backendMetadata: { workspace: "ws-changed" },
+  });
+  await expectEntry(initial.containerName, {
+    lastUsedAtMs: 99,
+    backendMetadata: {
+      workspace: "ws-tenant-a",
+      gateway: "gw-a",
+      gatewayEndpoint: "https://gw-a.example",
+    },
+  });
+});
