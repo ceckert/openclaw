@@ -200,6 +200,7 @@ export function buildInstalledPluginIndexRecords(params: {
   installRecords: Record<string, InstalledPluginInstallRecordInfo>;
   env?: NodeJS.ProcessEnv;
 }): InstalledPluginIndexInventoryRecord[] {
+  (process as NodeJS.Process & { benchCount?: (key: string) => void }).benchCount?.("index");
   const candidateBySource = new Map(
     params.candidates.map((candidate) => [candidate.source, candidate]),
   );
