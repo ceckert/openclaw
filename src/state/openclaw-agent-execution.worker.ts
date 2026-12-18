@@ -55,11 +55,12 @@ import {
   createAgentDatabaseExecutionCloser,
   prepareCreatedAgentDatabaseBackend,
 } from "./openclaw-agent-execution-close.js";
-import type {
-  AgentDatabaseFileExecutionIdentity,
-  AgentDatabaseExecutionOpen,
-  AgentDatabaseFileExecutionOpen,
-  AgentDatabaseOperations,
+import {
+  AGENT_DATABASE_TARGET_CHANGED_BEFORE_CREATE_ERROR,
+  type AgentDatabaseFileExecutionIdentity,
+  type AgentDatabaseExecutionOpen,
+  type AgentDatabaseFileExecutionOpen,
+  type AgentDatabaseOperations,
 } from "./openclaw-agent-execution-contract.js";
 import {
   createAgentDatabaseDomainOwner,
@@ -155,7 +156,7 @@ function openAgentDatabaseBackend(
           (pathOnly && current.key !== admittedFileIdentity) ||
           (input.creatingIdentity && current.canonicalPath !== input.creatingIdentity.canonicalPath)
         ) {
-          throw new Error("Agent database target changed before creating open");
+          throw new Error(AGENT_DATABASE_TARGET_CHANGED_BEFORE_CREATE_ERROR);
         }
       }
       if (!pathOnly) {
