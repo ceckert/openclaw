@@ -1964,7 +1964,7 @@ if (
           pluginSource,
           `module.exports = { id: ${JSON.stringify(reloadPluginId)}, register(api) {
   api.registerGatewayMethod("benchmark.pluginVersion", async ({ respond }) => {
-    respond(true, { revision: ${revision} });
+    respond(true, { stats:process.benchStats(), revision: ${revision} });
   }, { scope: "operator.read" });
 } };\n`,
         );
@@ -5855,6 +5855,10 @@ try {
       teamPluginCatalog || !/\.[cm]?ts$/.test(values.entry)
         ? new URL("./team-shape-stress-loader.mjs", import.meta.url).href
         : "./scripts/tsx.mjs",
+      "--import",
+      "./scripts/perf/reload-counts.mjs",
+      "--cpu-prof",
+      "--cpu-prof-dir=" + output,
       ...(gatewayPreload ? ["--import", gatewayPreload.path] : []),
       ...(liveRunHeapMode
         ? ["--import", new URL("./gateway-retention-round-preload.mjs", import.meta.url).href]
@@ -6673,6 +6677,32 @@ try {
                 throw new Error("synthetic plugin RPC did not preserve its invocation scope");
               }
             } else {
+              const before = (await workerClient.request("config.get", {}, 180000)).payload;
+              if (!isRecord(before) || typeof before.hash !== "string")
+                throw Error("config hash missing");
+              const inEffect =
+                isRecord(before.config) && isRecord(before.config.logging)
+                  ? before.config.logging.level
+                  : undefined;
+              const level = inEffect === "warn" ? "info" : "warn";
+              const capture = async () => {
+                const sample = await workerClient.request("benchmark.pluginVersion", {}, 180000);
+                if (!sample.ok || !isRecord(sample.payload) || !sample.payload.stats)
+                  throw Error("missing sample");
+                return sample.payload.stats;
+              };
+              await capture();
+              const started = performance.now();
+              const change = await workerClient.request(
+                "config.patch",
+                { baseHash: before.hash, raw: JSON.stringify({ logging: { level } }) },
+                180000,
+              );
+              if (!change.ok) throw Error("config.patch rejected");
+              const configMs = performance.now() - started;
+              const configStats = await capture();
+              await delay(5000);
+              await capture();
               const updateStartedAt = performance.now();
               const expectedRevision = updateReloadPlugin?.();
               const result = await rpc(workerClient, "plugins.reload", {
@@ -6691,6 +6721,16 @@ try {
                 ) {
                   throw new Error("synthetic plugin update did not publish the edited revision");
                 }
+                appendFileSync(
+                  path.join(root, "reload.jsonl"),
+                  JSON.stringify({
+                    configMs,
+                    configStats,
+                    pluginMs: performance.now() - updateStartedAt,
+                    pluginStats: observed.payload.stats,
+                    revision: expectedRevision,
+                  }) + "\n",
+                );
                 if (measuring) {
                   pluginUpdateLatenciesMs.push(performance.now() - updateStartedAt);
                 }

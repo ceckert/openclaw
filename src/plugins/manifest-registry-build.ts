@@ -211,6 +211,7 @@ export type PluginManifestRegistryBuildParams = {
 export function buildPluginManifestRegistry(
   params: PluginManifestRegistryBuildParams,
 ): PluginManifestRegistry {
+  (process as NodeJS.Process & { benchCount?: (key: string) => void }).benchCount?.("manifest");
   const config = params.config ?? {};
   const normalized = normalizePluginsConfigWithResolver(config.plugins);
   const env = params.env ?? process.env;
