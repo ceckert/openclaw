@@ -122,7 +122,7 @@ test("refuses a foreign cache file appearing after its creating grant", async ()
     });
     try {
       await expect(refresh({ config, agentId, sessionFiles: [sessionFile] })).rejects.toThrow(
-        "Agent database target changed before creating open",
+        "Agent database target changed during creation",
       );
       expect(injected).toBe(true);
       expect(await fs.promises.readFile(target, "utf8")).toBe("foreign file");
@@ -516,7 +516,7 @@ it.extend({ layout: "split" })("captures Windows state", async ({ usage }) => {
   }
 });
 
-const changedTarget = "Agent database target changed before creating open";
+const changedTarget = "Agent database target changed during creation";
 test("refreshes usage while the lifecycle owner is creating the agent database", async () => {
   onTestFinished(clearRuntimeConfigSnapshot);
   await withOpenClawTestState({ scenario: "minimal" }, async (state) => {
