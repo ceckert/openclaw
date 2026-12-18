@@ -58,6 +58,7 @@ import {
   readAgentDatabaseExecutionAuthority as isAuthorityCurrent,
   AgentDatabaseExecutionLifetime,
 } from "./openclaw-agent-execution-authority.js";
+import { AGENT_DATABASE_TARGET_CHANGED_BEFORE_CREATE_ERROR } from "./openclaw-agent-execution-contract.js";
 import { createAgentDatabaseNativeGeneration } from "./openclaw-agent-execution-native.js";
 import { captureOpenClawAgentDatabaseExecution as captureExecution } from "./openclaw-agent-execution.js";
 import { expectRow, readRow } from "./openclaw-state-db-fixtures.test-support.js";
@@ -191,7 +192,7 @@ it.each(["before handoff", "after handoff"] as const)(
         publish();
       }
       await expect(creator.prepare(source(phase === "after handoff"))).rejects.toThrow(
-        /changed before creating open/,
+        AGENT_DATABASE_TARGET_CHANGED_BEFORE_CREATE_ERROR,
       );
       assert(validation);
       expect(Atomics.load(new Int32Array(validation.valid), 0)).toBe(1);

@@ -22,6 +22,9 @@ export type {
   AgentDatabaseExecutionFileIdentity,
 } from "./openclaw-agent-execution-identity.types.js";
 
+export const AGENT_DATABASE_TARGET_CHANGED_BEFORE_CREATE_ERROR =
+  "Agent database target changed during creation";
+
 export type AgentDatabaseNativeStore = SqliteWorkerStore<AgentDatabaseOperations>;
 export type AgentDatabaseExecutionScope = Pick<AgentDatabaseNativeStore, "execute">;
 
