@@ -700,10 +700,12 @@ function handleAuthMutation(event: PreparedModelRuntimeAuthMutation): void {
 function invalidateForAuthMutation(event: PreparedModelRuntimeAuthMutation): void {
   const { invalidatedOwners, invalidatedConfiguredAgentIds } =
     invalidatePreparedModelRuntimeOwnersForAuthMutation(owners, event);
+  if (invalidatedConfiguredAgentIds.size > 0) {
+    replyDispatchPublication.remove(invalidatedConfiguredAgentIds);
+  }
   if (invalidatedOwners.length === 0) {
     return;
   }
-  replyDispatchPublication.remove(invalidatedConfiguredAgentIds);
   const transaction = authPublication.enqueue(invalidatedOwners, event.profileSetChanged);
   if (getBlockingReplacement()) {
     authPublication.adoptTransaction(transaction, getBlockingReplacement()!.gateId);
