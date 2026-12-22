@@ -251,22 +251,35 @@ describe("session index scheduling", () => {
     expect(index).toHaveBeenCalledTimes(5);
   });
 
-  it("stops session recovery timer and unsubscribes once its published database closes", async () => {
-    const reconcile = vi.spyOn(
-      harness as unknown as {
-        syncPublishedIndexInBackground: (params: { reason: string }) => Promise<void>;
-      },
-      "syncPublishedIndexInBackground",
-    );
-    const unsubscribe = vi.fn();
-    harness["sessionUnsubscribe"] = unsubscribe;
-    harness["publishedDatabase"].release();
+  it.each(["release", "native-close"] as const)(
+    "stops session recovery timers and unsubscribes after %s",
+    async (closeMode) => {
+      const reconcile = vi.spyOn(
+        harness as unknown as {
+          syncPublishedIndexInBackground: (params: { reason: string }) => Promise<void>;
+        },
+        "syncPublishedIndexInBackground",
+      );
+      const unsubscribe = vi.fn(harness["sessionUnsubscribe"]!);
+      harness["sessionUnsubscribe"] = unsubscribe;
+      try {
+        if (closeMode === "release") {
+          harness["publishedDatabase"].release();
+          await Promise.resolve();
+          expect(harness["sessionWatchTimer"]).toBeNull();
+          expect(unsubscribe).toHaveBeenCalledOnce();
+        } else {
+          harness["publishedDatabase"].db.close();
+        }
 
-    await advanceSessionTime(900_000);
+        await advanceSessionTime(900_000);
 
-    expect(reconcile).not.toHaveBeenCalled();
-    expect(harness["sessionWatchTimer"]).toBeNull();
-    expect(unsubscribe).toHaveBeenCalledOnce();
-    reconcile.mockRestore();
-  });
+        expect(reconcile).not.toHaveBeenCalled();
+        expect(harness["sessionWatchTimer"]).toBeNull();
+        expect(unsubscribe).toHaveBeenCalledOnce();
+      } finally {
+        reconcile.mockRestore();
+      }
+    },
+  );
 });
