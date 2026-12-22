@@ -265,4 +265,36 @@ describe("session index scheduling", () => {
     expect(index).toHaveBeenCalledTimes(6);
     expect(harness.syncCalls.at(-1)).toEqual(delta(target));
   });
+
+  it.each(["release", "native-close"] as const)(
+    "stops session recovery timers and unsubscribes after %s",
+    async (closeMode) => {
+      const reconcile = vi.spyOn(
+        harness as unknown as {
+          syncPublishedIndexInBackground: (params: { reason: string }) => Promise<void>;
+        },
+        "syncPublishedIndexInBackground",
+      );
+      const unsubscribe = vi.fn(harness["sessionUnsubscribe"]!);
+      harness["sessionUnsubscribe"] = unsubscribe;
+      try {
+        if (closeMode === "release") {
+          harness["publishedDatabase"].release();
+          await Promise.resolve();
+          expect(harness["sessionWatchTimer"]).toBeNull();
+          expect(unsubscribe).toHaveBeenCalledOnce();
+        } else {
+          harness["publishedDatabase"].db.close();
+        }
+
+        await advanceSessionTime(900_000);
+
+        expect(reconcile).not.toHaveBeenCalled();
+        expect(harness["sessionWatchTimer"]).toBeNull();
+        expect(unsubscribe).toHaveBeenCalledOnce();
+      } finally {
+        reconcile.mockRestore();
+      }
+    },
+  );
 });

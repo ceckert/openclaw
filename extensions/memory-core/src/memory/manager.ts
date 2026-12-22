@@ -356,6 +356,9 @@ export class MemoryIndexManager extends MemorySearchOrchestration implements Mem
 
   protected async syncPublishedIndexInBackground(params: { reason: string }): Promise<void> {
     await this.syncing?.catch(() => undefined);
+    if (this.isBackgroundWorkRetired()) {
+      return;
+    }
     if (this.reindexProgress) {
       return await this.syncBackground(params);
     }
@@ -363,7 +366,7 @@ export class MemoryIndexManager extends MemorySearchOrchestration implements Mem
       searchMaintenance.runMemorySearchMaintenance({
         reason: params.reason,
         owner: this,
-        isOwnerClosing: () => this.closing || this.closed,
+        isOwnerClosing: () => this.isBackgroundWorkRetired(),
         syncManager: async (manager, syncParams) => {
           if (syncParams.reason === "voice-fast-context") {
             manager.sources.add("sessions");
