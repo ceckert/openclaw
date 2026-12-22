@@ -5,6 +5,7 @@ import { createDeferred } from "openclaw/plugin-sdk/extension-shared";
 import type { MemoryEmbeddingProvider } from "openclaw/plugin-sdk/memory-core-host-engine-embeddings";
 import { DatabaseSearchCapabilityUnavailableError } from "openclaw/plugin-sdk/memory-core-host-engine-storage";
 import { resolveRuntimeWorkerUrl, WorkerTaskPool } from "openclaw/plugin-sdk/process-runtime";
+import { closeOpenClawAgentDatabasesAsync } from "openclaw/plugin-sdk/sqlite-runtime-testing";
 import { describe, expect, it, vi } from "vitest";
 import { forgetMemoryEntries } from "../memory-forget.js";
 import { seedMemoryEntryOriginsForTest } from "../test-helpers.js";
@@ -171,35 +172,30 @@ describe("memory index", () => {
     }
   });
 
-  it("stops background watch and recovery loops once its published database closes", async () => {
+  it("retires background watches and recovery loops after external database close", async () => {
     vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
-    const manager = await getPersistentManager(keywordConfig());
-    const publishedDatabase = (
-      manager as unknown as { publishedDatabase: { readonly isOpen: boolean } }
-    ).publishedDatabase;
-    const isOpenSpy = vi.spyOn(publishedDatabase, "isOpen", "get").mockReturnValue(false);
-    try {
-      memoryWarnings.mockClear();
-      (
-        manager as unknown as {
-          syncInBackground: (params: { reason: string }) => void;
-        }
-      ).syncInBackground({ reason: "watch" });
-      await vi.advanceTimersByTimeAsync(900_000);
-      await awaitIdle(manager);
-      expect(
-        memoryWarnings.mock.calls.filter(([message]) => {
-          const text = String(message);
-          return (
-            text.startsWith("memory session update failed:") ||
-            text.startsWith("memory sync failed (watch):")
-          );
-        }),
-      ).toEqual([]);
-      expect(manager).toMatchObject({ sessionWatchTimer: null });
-    } finally {
-      isOpenSpy.mockRestore();
-    }
+    const manager = await getPersistentManager(keywordConfig({ sources: ["memory", "sessions"] }));
+    const internals = manager as unknown as {
+      publishedDatabase: { readonly isOpen: boolean };
+      fileWatcher: unknown;
+      sessionWatchTimer: NodeJS.Timeout | null;
+      sessionUnsubscribe: (() => void) | null;
+      syncInBackground: (params: { reason: string }) => void;
+    };
+    memoryWarnings.mockClear();
+
+    await closeOpenClawAgentDatabasesAsync(fixture.paths.stateDir);
+    expect(internals.publishedDatabase.isOpen).toBe(false);
+    await vi.waitFor(() => {
+      expect(internals.fileWatcher).toBeUndefined();
+      expect(internals.sessionWatchTimer).toBeNull();
+      expect(internals.sessionUnsubscribe).toBeNull();
+    });
+
+    internals.syncInBackground({ reason: "watch" });
+    await vi.advanceTimersByTimeAsync(900_000);
+    await awaitIdle(manager);
+    expect(memoryWarnings).not.toHaveBeenCalled();
   });
 
   it("reuses published facts across searches and observes the next publication", async () => {
