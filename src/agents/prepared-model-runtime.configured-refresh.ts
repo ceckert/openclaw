@@ -18,7 +18,8 @@ import {
 } from "../plugins/active-runtime-registry.js";
 import { hasConfiguredActivationPath } from "../plugins/gateway-startup-plugin-config.js";
 import { AgentDeletionPendingError } from "../sessions/session-agent-work-admission-error.js";
-import { hasPendingAgentDeletionWorkAdmission } from "../sessions/session-agent-work-admission.js";
+import { getPendingAgentDeletionWorkAdmissionReason } from "../sessions/session-agent-work-admission.js";
+import { listAgentIds } from "./agent-scope.js";
 import { prepareSharedAuthStoreOwnership } from "./auth-profiles/path-resolve.async.js";
 import { resolveAuthProfileDatabaseOwnerId } from "./auth-profiles/sqlite.js";
 import {
@@ -29,7 +30,10 @@ import {
   collectPreparedModelRuntimeConfiguredRefs,
   customContextProviderIds,
 } from "./prepared-model-runtime.configured.js";
-import { PreparedModelRuntimePublicationSupersededError } from "./prepared-model-runtime.errors.js";
+import {
+  capturePreparedModelRuntimeRefreshError,
+  PreparedModelRuntimePublicationSupersededError,
+} from "./prepared-model-runtime.errors.js";
 import {
   recordPreparedModelCatalogReplacement,
   retirePreparedModelRuntimeGeneration,
@@ -50,6 +54,7 @@ import {
   collectConfiguredRefreshOwners,
   isPreparedModelRuntimeOwnerInRefreshScope,
   listConfiguredRefreshInputs,
+  resolveConfiguredRefreshInput,
   shouldDeferPreparedModelCatalogInventory,
   updateOwnersForScopedRefresh,
 } from "./prepared-model-runtime.refresh-scope.js";
@@ -209,9 +214,37 @@ function canTransferPluginGeneration(
   );
 }
 
-function isInputDeletionPending(input: PreparedModelRuntimeInput): boolean {
+function getInputDeletionPendingReason(
+  input: PreparedModelRuntimeInput,
+): AgentDeletionPendingError | undefined {
   const agentId = input.agentId ?? resolveAuthProfileDatabaseOwnerId(input.agentDir);
-  return hasPendingAgentDeletionWorkAdmission({ agentId, env: input.env });
+  return getPendingAgentDeletionWorkAdmissionReason({ agentId, env: input.env });
+}
+
+function retainDeletionPendingOwner(
+  owners: Map<string, PreparedModelRuntimeOwner>,
+  key: string,
+  owner: PreparedModelRuntimeOwner,
+  reason: AgentDeletionPendingError,
+  pluginMetadataSnapshot: PreparedModelRuntimeRefreshOptions["pluginMetadataSnapshot"],
+): void {
+  const existing = owners.get(key);
+  if (existing !== owner) {
+    owners.set(key, owner);
+    if (existing) {
+      retirePreparedModelRuntimeGeneration(existing);
+      releasePreparedPluginPublication(existing);
+    }
+  }
+  const refreshError = capturePreparedModelRuntimeRefreshError(reason);
+  owner.needsRefresh = true;
+  owner.refreshError = refreshError;
+  owner.catalogRecovery = {
+    error: refreshError,
+    scheduledAttempted: false,
+    retryAfter: 0,
+    pluginMetadataSnapshot,
+  };
 }
 
 export async function refreshPreparedModelRuntimeSnapshotsNow(
@@ -252,7 +285,26 @@ export async function refreshPreparedModelRuntimeSnapshotsNow(
       continue;
     }
     knownKeys.add(key);
-    if (isInputDeletionPending(input)) {
+    const deletionReason = getInputDeletionPendingReason(input);
+    if (deletionReason) {
+      const existing = owners.get(key);
+      const skipped = prepareModelRuntimeOwner(
+        { ...input, readPolicyConfig },
+        "configured",
+        catalogMode,
+        existing?.provenance === "configured" ? existing : undefined,
+      );
+      skipped.onPluginGenerationRetired = context.onPluginGenerationRetired.bind(
+        undefined,
+        skipped,
+      );
+      retainDeletionPendingOwner(
+        owners,
+        key,
+        skipped,
+        deletionReason,
+        options.pluginMetadataSnapshot,
+      );
       continue;
     }
     let owner = owners.get(key);
@@ -267,11 +319,44 @@ export async function refreshPreparedModelRuntimeSnapshotsNow(
     }
     entries.push({ owner, input: { ...input, readPolicyConfig } });
   }
+  let configuredAgentIdSet: Set<string> | undefined;
   for (const [key, owner] of owners) {
     if (!isPreparedModelRuntimeOwnerInRefreshScope(owner, options.agentIds)) {
       continue;
     }
     if (!knownKeys.has(key) && (gatewayLifecycleActive || owner.provenance === "configured")) {
+      const deletionReason =
+        owner.provenance === "configured" ? getInputDeletionPendingReason(owner.input) : undefined;
+      const agentId = owner.input.agentId;
+      if (deletionReason && agentId) {
+        configuredAgentIdSet ??= new Set(listAgentIds(config));
+        if (configuredAgentIdSet.has(agentId)) {
+          const nextInput = resolveConfiguredRefreshInput(config, agentId, options, owners);
+          const nextKey = ownerKey(nextInput);
+          knownKeys.add(nextKey);
+          if (nextKey !== key) {
+            owners.delete(key);
+          }
+          const retained = prepareModelRuntimeOwner(
+            { ...nextInput, readPolicyConfig },
+            "configured",
+            catalogMode,
+            owner,
+          );
+          retained.onPluginGenerationRetired = context.onPluginGenerationRetired.bind(
+            undefined,
+            retained,
+          );
+          retainDeletionPendingOwner(
+            owners,
+            nextKey,
+            retained,
+            deletionReason,
+            options.pluginMetadataSnapshot,
+          );
+          continue;
+        }
+      }
       owners.delete(key);
       retirePreparedModelRuntimeGeneration(owner);
       releasePreparedPluginPublication(owner);
@@ -329,17 +414,26 @@ export async function refreshPreparedModelRuntimeSnapshotsNow(
         progress,
         acquisitionSignal: context.acquisitionSignal,
       });
-      if (remaining.length < candidates.length) {
-        for (const owner of remaining) {
-          owner.catalogRecovery = undefined;
-        }
-      }
       break;
     } catch (error) {
       if (!(error instanceof AgentDeletionPendingError)) {
         throw error;
       }
-      const next = remaining.filter((owner) => !isInputDeletionPending(owner.input));
+      const next: PreparedModelRuntimeOwner[] = [];
+      for (const owner of remaining) {
+        const deletionReason = getInputDeletionPendingReason(owner.input);
+        if (deletionReason) {
+          retainDeletionPendingOwner(
+            owners,
+            ownerKey(owner.input),
+            owner,
+            deletionReason,
+            options.pluginMetadataSnapshot,
+          );
+          continue;
+        }
+        next.push(owner);
+      }
       if (next.length === remaining.length) {
         throw error;
       }
