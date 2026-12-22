@@ -345,7 +345,7 @@ export class MemoryIndexManager extends MemorySearchOrchestration implements Mem
       searchMaintenance.runMemorySearchMaintenance({
         reason: params.reason,
         owner: this,
-        isOwnerClosing: () => this.closing || this.closed,
+        isOwnerClosing: () => this.closing || this.closed || !this.publishedDatabase.isOpen,
         syncManager: async (manager, syncParams) => {
           if (this.fallbackFrom) {
             await manager.withManagerOperation(async () => {
