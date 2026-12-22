@@ -156,12 +156,19 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
   }
 
   protected ensureSessionListener() {
+    if (this.isBackgroundWorkRetired()) {
+      return;
+    }
+    this.observePublishedDatabaseClose();
     this.scheduleSessionIndexPass();
     if (!this.sources.has("sessions") || this.sessionUnsubscribe) {
       return;
     }
     const unsubscribeActivity = observeAgentRunActivity(this.agentId, (busy) => {
       this.runInBackgroundContext(() => {
+        if (this.isBackgroundWorkRetired()) {
+          return;
+        }
         this.sessionAgentBusy = busy;
         this.noteSessionIndexActivity();
         this.scheduleSessionIndexPass();
@@ -169,11 +176,7 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
     });
     const unsubscribeTranscripts = onInternalSessionTranscriptUpdate((update) => {
       this.runInBackgroundContext(() => {
-        if (this.closing || this.closed) {
-          return;
-        }
-        if (!this.publishedDatabase.isOpen) {
-          this.retireClosedDatabaseWatches();
+        if (this.isBackgroundWorkRetired()) {
           return;
         }
         const target = this.resolveSessionTranscriptUpdateSyncTarget(update);
@@ -213,7 +216,7 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
   }
 
   protected async ensureSessionStartupCatchup(): Promise<void> {
-    if (!this.sources.has("sessions") || this.closing || this.closed) {
+    if (!this.sources.has("sessions") || this.isBackgroundWorkRetired()) {
       return;
     }
     await this.withManagerOperation(() => this.runSessionStartupCatchup());
@@ -360,8 +363,10 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
   }
 
   protected async runSessionStartupCatchup(): Promise<string[]> {
-    const dirtyFiles = await this.markSessionStartupCatchupDirtyFiles(false, () => this.closing);
-    if (!this.sessionsDirty || this.closing || this.closed) {
+    const dirtyFiles = await this.markSessionStartupCatchupDirtyFiles(false, () =>
+      this.isBackgroundWorkRetired(),
+    );
+    if (!this.sessionsDirty || this.isBackgroundWorkRetired()) {
       return dirtyFiles;
     }
     this.sessionFullSyncPending = true;
@@ -370,11 +375,7 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
   }
 
   private scheduleSessionDirty(target: string | MemorySessionSyncTarget) {
-    if (this.closing || this.closed) {
-      return;
-    }
-    if (!this.publishedDatabase.isOpen) {
-      this.retireClosedDatabaseWatches();
+    if (this.isBackgroundWorkRetired()) {
       return;
     }
     if (typeof target === "string") {
@@ -454,11 +455,7 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
       clearTimeout(this.sessionWatchTimer);
       this.sessionWatchTimer = null;
     }
-    if (this.sessionBackgroundIndexing || this.closing || this.closed) {
-      return;
-    }
-    if (!this.publishedDatabase.isOpen) {
-      this.retireClosedDatabaseWatches();
+    if (this.sessionBackgroundIndexing || this.isBackgroundWorkRetired()) {
       return;
     }
     const deadline = Math.min(
@@ -476,11 +473,7 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
     this.sessionWatchTimer = setTimeout(
       () => {
         this.sessionWatchTimer = null;
-        if (this.closing || this.closed) {
-          return;
-        }
-        if (!this.publishedDatabase.isOpen) {
-          this.retireClosedDatabaseWatches();
+        if (this.isBackgroundWorkRetired()) {
           return;
         }
         const failed = (err: unknown) => {
@@ -500,11 +493,7 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
   }
 
   private async processSessionUpdateBatch(): Promise<void> {
-    if (this.closing || this.closed) {
-      return;
-    }
-    if (!this.publishedDatabase.isOpen) {
-      this.retireClosedDatabaseWatches();
+    if (this.isBackgroundWorkRetired()) {
       return;
     }
     const recovery = performance.now() >= this.sessionRecoveryAt;
@@ -547,7 +536,12 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
       try {
         if (recovery) {
           this.dirty ||= this.sources.has("memory");
-          await this.markSessionStartupCatchupDirtyFiles(false, () => this.closing);
+          await this.markSessionStartupCatchupDirtyFiles(false, () =>
+            this.isBackgroundWorkRetired(),
+          );
+          if (this.isBackgroundWorkRetired()) {
+            return;
+          }
           if (this.dirty || this.sessionsDirty) {
             await this.syncPublishedIndexInBackground({ reason: "reconcile" });
           }
