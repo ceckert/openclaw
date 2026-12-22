@@ -250,4 +250,23 @@ describe("session index scheduling", () => {
     await advanceSessionTime(2);
     expect(index).toHaveBeenCalledTimes(5);
   });
+
+  it("stops session recovery timer and unsubscribes once its published database closes", async () => {
+    const reconcile = vi.spyOn(
+      harness as unknown as {
+        syncPublishedIndexInBackground: (params: { reason: string }) => Promise<void>;
+      },
+      "syncPublishedIndexInBackground",
+    );
+    const unsubscribe = vi.fn();
+    harness["sessionUnsubscribe"] = unsubscribe;
+    harness["publishedDatabase"].release();
+
+    await advanceSessionTime(900_000);
+
+    expect(reconcile).not.toHaveBeenCalled();
+    expect(harness["sessionWatchTimer"]).toBeNull();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    reconcile.mockRestore();
+  });
 });

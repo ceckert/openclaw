@@ -169,6 +169,10 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
         if (this.closing || this.closed) {
           return;
         }
+        if (!this.publishedDatabase.isOpen) {
+          this.retireClosedDatabaseWatches();
+          return;
+        }
         const target = this.resolveSessionTranscriptUpdateSyncTarget(update);
         if (target) {
           this.scheduleSessionDirty(target);
@@ -366,6 +370,10 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
     if (this.closing || this.closed) {
       return;
     }
+    if (!this.publishedDatabase.isOpen) {
+      this.retireClosedDatabaseWatches();
+      return;
+    }
     if (typeof target === "string") {
       this.sessionPendingFiles.add(target);
       this.reindexProgress?.changedSessionFiles.add(target);
@@ -432,6 +440,10 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
     if (this.sessionBackgroundIndexing || this.closing || this.closed) {
       return;
     }
+    if (!this.publishedDatabase.isOpen) {
+      this.retireClosedDatabaseWatches();
+      return;
+    }
     const deadline = Math.min(
       this.sessionRecoveryAt,
       this.sessionPendingSince === undefined || this.sessionAgentBusy
@@ -448,6 +460,10 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
       () => {
         this.sessionWatchTimer = null;
         if (this.closing || this.closed) {
+          return;
+        }
+        if (!this.publishedDatabase.isOpen) {
+          this.retireClosedDatabaseWatches();
           return;
         }
         const failed = (err: unknown) => {
@@ -467,6 +483,13 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
   }
 
   private async processSessionUpdateBatch(): Promise<void> {
+    if (this.closing || this.closed) {
+      return;
+    }
+    if (!this.publishedDatabase.isOpen) {
+      this.retireClosedDatabaseWatches();
+      return;
+    }
     const recovery = performance.now() >= this.sessionRecoveryAt;
     if (recovery) {
       this.sessionRecoveryAt = performance.now() + SESSION_MAX_DEFERRAL_MS;

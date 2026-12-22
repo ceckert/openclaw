@@ -171,6 +171,37 @@ describe("memory index", () => {
     }
   });
 
+  it("stops background watch and recovery loops once its published database closes", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+    const manager = await getPersistentManager(keywordConfig());
+    const publishedDatabase = (
+      manager as unknown as { publishedDatabase: { readonly isOpen: boolean } }
+    ).publishedDatabase;
+    const isOpenSpy = vi.spyOn(publishedDatabase, "isOpen", "get").mockReturnValue(false);
+    try {
+      memoryWarnings.mockClear();
+      (
+        manager as unknown as {
+          syncInBackground: (params: { reason: string }) => void;
+        }
+      ).syncInBackground({ reason: "watch" });
+      await vi.advanceTimersByTimeAsync(900_000);
+      await awaitIdle(manager);
+      expect(
+        memoryWarnings.mock.calls.filter(([message]) => {
+          const text = String(message);
+          return (
+            text.startsWith("memory session update failed:") ||
+            text.startsWith("memory sync failed (watch):")
+          );
+        }),
+      ).toEqual([]);
+      expect(manager).toMatchObject({ sessionWatchTimer: null });
+    } finally {
+      isOpenSpy.mockRestore();
+    }
+  });
+
   it("reuses published facts across searches and observes the next publication", async () => {
     const manager = await getPersistentManager(keywordConfig());
     const publishedPath = path.join(fixture.paths.memory, "published.md");
