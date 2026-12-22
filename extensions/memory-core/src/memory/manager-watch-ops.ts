@@ -11,12 +11,38 @@ export abstract class MemoryManagerWatchOps extends MemoryManagerSyncBase {
   protected memoryWatcherReady: Promise<void> = Promise.resolve();
   private remoteWatchRetirement: Promise<void> | undefined;
   private remoteWatchCloseFailure: { error: unknown } | undefined;
+  private retiringClosedDatabaseWatches = false;
   protected get memoryWatcherHealth() {
     return this.fileWatcher?.health();
   }
 
+  protected retireClosedDatabaseWatches(): void {
+    if (this.retiringClosedDatabaseWatches || this.publishedDatabase.isOpen) {
+      return;
+    }
+    this.retiringClosedDatabaseWatches = true;
+    queueMicrotask(() => {
+      if (this.closed || this.closing || this.publishedDatabase.isOpen) {
+        this.retiringClosedDatabaseWatches = false;
+        return;
+      }
+      void this.closeWatchResources()
+        .catch((error: unknown) => {
+          log.warn(`memory watch cleanup failed after database close: ${String(error)}`);
+        })
+        .finally(() => {
+          this.retiringClosedDatabaseWatches = false;
+        });
+    });
+  }
+
   protected ensureWatcher() {
-    if (!this.sources.has("memory") || this.closed) {
+    if (
+      !this.sources.has("memory") ||
+      this.closed ||
+      this.closing ||
+      !this.publishedDatabase.isOpen
+    ) {
       return;
     }
     if (this.memoryFiles) {
@@ -26,7 +52,11 @@ export abstract class MemoryManagerWatchOps extends MemoryManagerSyncBase {
       const subscription = new AbortController();
       this.memoryWatchSubscription = subscription;
       const markDirty = (event: "change" | "unavailable") => {
-        if (subscription.signal.aborted || this.closed) {
+        if (subscription.signal.aborted || this.closed || this.closing) {
+          return;
+        }
+        if (!this.publishedDatabase.isOpen) {
+          this.retireClosedDatabaseWatches();
           return;
         }
         this.markMemoryWatchDirty();
@@ -71,7 +101,11 @@ export abstract class MemoryManagerWatchOps extends MemoryManagerSyncBase {
       settings: this.settings,
       onDirty: () => this.markMemoryWatchDirty(),
       onChange: () => {
-        if (!this.dirty) {
+        if (!this.dirty || this.closed || this.closing) {
+          return undefined;
+        }
+        if (!this.publishedDatabase.isOpen) {
+          this.retireClosedDatabaseWatches();
           return undefined;
         }
         return this.syncBackground({ reason: "watch" });
@@ -124,6 +158,13 @@ export abstract class MemoryManagerWatchOps extends MemoryManagerSyncBase {
   }
 
   protected syncInBackground(params: MemorySyncParams, failureReason = params.reason): void {
+    if (this.closed || this.closing) {
+      return;
+    }
+    if (!this.publishedDatabase.isOpen) {
+      this.retireClosedDatabaseWatches();
+      return;
+    }
     const failed = (err: unknown) => {
       log.warn(`memory sync failed (${failureReason}): ${String(err)}`);
     };
