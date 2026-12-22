@@ -5,4 +5,5 @@ const SharedAgentDeletionPendingError = resolveGlobalSingleton(
   () => class AgentDeletionPendingError extends Error {},
 );
 
+export type AgentDeletionPendingError = InstanceType<typeof SharedAgentDeletionPendingError>;
 export { SharedAgentDeletionPendingError as AgentDeletionPendingError };
