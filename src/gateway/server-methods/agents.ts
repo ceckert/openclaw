@@ -78,47 +78,6 @@ function respondAgentNotFound(respond: RespondFn, agentId: string): void {
   respond(false, undefined, errorShape(ErrorCodes.INVALID_REQUEST, `agent "${agentId}" not found`));
 }
 
-function createAgentConfigApplication(respond: RespondFn, allowDeferredAcknowledgement = false) {
-  const application = createRuntimeConfigWriteApplication(
-    captureGatewayRootWorkAdmissionContinuationScope()?.run,
-    { allowDeferredAcknowledgement },
-  );
-  return {
-    attach: <T extends object>(options: T) =>
-      attachRuntimeConfigWriteApplication(options, application),
-    confirm: async (onUnconfirmed?: (message: string) => void) => {
-      const outcome = application.claimed ? await application.result : "unclaimed";
-      if (outcome === "applied") {
-        return true;
-      }
-      let failure;
-      if (typeof outcome === "object") {
-        const deferred = {
-          ...outcome,
-          reason: redactToolDetail(outcome.reason),
-          appliesWhen: redactToolDetail(outcome.appliesWhen),
-        };
-        failure = errorShape(
-          ErrorCodes.UNAVAILABLE,
-          `Agent configuration saved but deferred: ${deferred.reason} ${deferred.appliesWhen}`,
-          { details: { application: deferred } },
-        );
-      } else {
-        failure = errorShape(
-          ErrorCodes.UNAVAILABLE,
-          `Agent configuration was saved but its application to the active Gateway was not confirmed (${outcome}); run config.get, then apply the saved config or restart the Gateway.`,
-        );
-      }
-      if (onUnconfirmed) {
-        onUnconfirmed(failure.message);
-      } else {
-        respond(false, undefined, failure);
-      }
-      return false;
-    },
-  };
-}
-
 function respondAgentRemovalError(error: unknown, respond: RespondFn) {
   if (error instanceof AgentDeletionPendingError) {
     respond(false, undefined, errorShape(ErrorCodes.UNAVAILABLE, error.message));
