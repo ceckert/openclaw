@@ -7,9 +7,13 @@ import { redactToolDetail } from "../../logging/redact.js";
 import { captureGatewayRootWorkAdmissionContinuationScope } from "../../process/gateway-work-admission.js";
 import type { RespondFn } from "./types.js";
 
-export function createAgentConfigApplication(respond: RespondFn) {
+export function createAgentConfigApplication(
+  respond: RespondFn,
+  allowDeferredAcknowledgement = false,
+) {
   const application = createRuntimeConfigWriteApplication(
     captureGatewayRootWorkAdmissionContinuationScope()?.run,
+    { allowDeferredAcknowledgement },
   );
   return {
     attach: <T extends object>(options: T) =>
