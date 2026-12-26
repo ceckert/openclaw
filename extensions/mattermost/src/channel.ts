@@ -167,8 +167,6 @@ async function sendMattermostContent(
 
 const mattermostOutbound: ChannelOutboundAdapter = {
   deliveryMode: "direct",
-  // Core hands a multi-file payload to sendPayload only when the adapter declares
-  // it; otherwise it fans out one post per file and the grouping below is never reached.
   sendPayloadGroupsMedia: true,
   chunker: (text, limit) => chunkMarkdownTextWithMode(text, limit, "length"),
   chunkerMode: "markdown",
@@ -223,8 +221,6 @@ const mattermostOutbound: ChannelOutboundAdapter = {
     })
       .map((url) => url.trim())
       .filter(Boolean);
-    // Buttons, attachment text and multi-file sends all need one post that carries
-    // every file, which the shared per-URL fan-out cannot produce.
     if (buttons?.length || attachmentText !== undefined || mediaUrls.length > 1) {
       const result = await sendMattermostContent(ctx, {
         text: ctx.payload.text ?? ctx.text,
@@ -412,6 +408,10 @@ export const mattermostPlugin: ChannelPlugin<ResolvedMattermostAccount> = create
           statusSink,
         });
       },
+      suspendAccounts: async () =>
+        await (await import("./mattermost/monitor.js")).suspendMattermostMonitors(),
+      resumeAccounts: async (params) =>
+        await (await import("./mattermost/monitor.js")).resumeMattermostMonitors(params),
     },
   },
   pairing: {

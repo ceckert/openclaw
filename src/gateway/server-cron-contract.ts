@@ -48,6 +48,7 @@ export type GatewayCronServiceContract = CronServiceContract & {
   removeAgentJobsTransactional<T>(agentId: string, commit: () => Promise<T>): Promise<T>;
   pauseScheduling(): void;
   resumeScheduling(): void;
+  reconcileAfterSleep?: import("../cron/service.js").CronService["reconcileAfterSleep"];
   getSuspensionBlockerCount?(): number;
   prepareWake?(): Promise<void>;
   stopAndDrain?(): Promise<void>;

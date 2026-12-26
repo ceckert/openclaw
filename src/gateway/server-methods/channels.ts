@@ -621,7 +621,127 @@ export const channelsHandlers: GatewayRequestHandlers = {
       );
     });
   },
+  "channels.mattermost.suspend": async ({ params, respond, context }) => {
+    if (!params || typeof params !== "object" || Array.isArray(params)) {
+      respondError(
+        respond,
+        ErrorCodes.INVALID_REQUEST,
+        "invalid channels.mattermost.suspend params",
+      );
+      return;
+    }
+    await respondUnavailableOnThrow(respond, async () => {
+      const plugin = getChannelPlugin("mattermost");
+      const suspendResult = plugin?.gateway?.suspendAccounts
+        ? await plugin.gateway.suspendAccounts()
+        : {
+            suspended: true,
+            suspendedAtMs: Date.now(),
+            lastSeenPostByChannel: {},
+          };
+      const activeExternalChannels = collectActiveExternalChannels(context);
+      respond(
+        true,
+        {
+          suspended: suspendResult.suspended,
+          suspendedAtMs: suspendResult.suspendedAtMs,
+          lastSeenPostByChannel: suspendResult.lastSeenPostByChannel,
+          activeExternalChannels,
+        },
+        undefined,
+      );
+    });
+  },
+  "channels.mattermost.resume": async ({ params, respond }) => {
+    if (
+      !params ||
+      typeof params !== "object" ||
+      Array.isArray(params) ||
+      typeof params.sinceMs !== "number" ||
+      !Number.isFinite(params.sinceMs) ||
+      params.sinceMs < 0 ||
+      (params.immediateReconnect !== undefined && typeof params.immediateReconnect !== "boolean")
+    ) {
+      respondError(
+        respond,
+        ErrorCodes.INVALID_REQUEST,
+        "invalid channels.mattermost.resume params",
+      );
+      return;
+    }
+    const sinceMs = params.sinceMs;
+    const immediateReconnect = params.immediateReconnect;
+    let lastSeenPostByChannel: Record<string, string> | undefined;
+    if (params.lastSeenPostByChannel !== undefined) {
+      if (
+        !params.lastSeenPostByChannel ||
+        typeof params.lastSeenPostByChannel !== "object" ||
+        Array.isArray(params.lastSeenPostByChannel)
+      ) {
+        respondError(
+          respond,
+          ErrorCodes.INVALID_REQUEST,
+          "invalid channels.mattermost.resume params: lastSeenPostByChannel must be a string map",
+        );
+        return;
+      }
+      const parsed: Record<string, string> = {};
+      for (const [channelId, postId] of Object.entries(params.lastSeenPostByChannel)) {
+        if (typeof postId !== "string") {
+          respondError(
+            respond,
+            ErrorCodes.INVALID_REQUEST,
+            "invalid channels.mattermost.resume params: lastSeenPostByChannel values must be strings",
+          );
+          return;
+        }
+        parsed[channelId] = postId;
+      }
+      lastSeenPostByChannel = parsed;
+    }
+    await respondUnavailableOnThrow(respond, async () => {
+      const plugin = getChannelPlugin("mattermost");
+      const resumeResult = plugin?.gateway?.resumeAccounts
+        ? await plugin.gateway.resumeAccounts({
+            sinceMs,
+            ...(lastSeenPostByChannel ? { lastSeenPostByChannel } : {}),
+            ...(immediateReconnect !== undefined ? { immediateReconnect } : {}),
+          })
+        : {
+            resumed: true,
+            reconnectedMs: 0,
+            channelsChecked: 0,
+            replayedEvents: 0,
+          };
+      respond(true, resumeResult, undefined);
+    });
+  },
 };
+
+function collectActiveExternalChannels(context: GatewayRequestContext): string[] {
+  const runtime = context.getRuntimeSnapshot({ inspectAccounts: false });
+  const active = new Set<string>();
+  const isSnapshotActive = (snapshot: ChannelAccountSnapshot | undefined): boolean =>
+    snapshot?.running === true || snapshot?.connected === true;
+
+  for (const [channelId, accounts] of Object.entries(runtime.channelAccounts)) {
+    if (channelId === "mattermost" || !accounts) {
+      continue;
+    }
+    if (Object.values(accounts).some(isSnapshotActive)) {
+      active.add(channelId);
+    }
+  }
+  for (const [channelId, snapshot] of Object.entries(runtime.channels)) {
+    if (channelId === "mattermost") {
+      continue;
+    }
+    if (isSnapshotActive(snapshot)) {
+      active.add(channelId);
+    }
+  }
+  return [...active].toSorted();
+}
 
 function resolveDeferredChannelReloadIssue(
   context: GatewayRequestContext,

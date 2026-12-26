@@ -4,6 +4,7 @@ import { performance } from "node:perf_hooks";
 import { isMainThread, threadId } from "node:worker_threads";
 import { isPathInside } from "../infra/path-guards.js";
 import { registerProcessExitCleanup } from "../infra/process-exit-cleanup.js";
+import { isPostgresSqlConnection } from "../infra/sql-connection.js";
 import { revokeSqliteDatabaseAdmissionsForPath } from "../infra/sqlite-database-admission.js";
 import { resolveAgentDatabaseIdleHandleTtlMs } from "../infra/sqlite-handle-lifecycle.js";
 import type { SqliteIntegrityDiagnostics } from "../infra/sqlite-integrity.js";
@@ -11,6 +12,7 @@ import {
   deferSqlitePostCommitPublication,
   hasSqlitePostCommitScope,
 } from "../infra/sqlite-post-commit.js";
+import { truncateSqliteWal } from "../infra/sqlite-wal-checkpoint.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import { getGatewayShutdownCleanupSignal } from "../process/gateway-work-admission.js";
 import { runInDetachedAsyncContext } from "../shared/detached-async-context.js";
@@ -503,6 +505,18 @@ export async function closeOpenClawAgentDatabaseByPathAsync(
     }
     return closeOpenClawAgentDatabaseByPath(selection.path, expectedAgentId);
   });
+}
+
+export function checkpointOpenLocalAgentDatabases(): number {
+  let checkpointed = 0;
+  for (const database of cache.databases.values()) {
+    if (!database.db.isOpen || isPostgresSqlConnection(database.db)) {
+      continue;
+    }
+    truncateSqliteWal(database.db, database.path);
+    checkpointed += 1;
+  }
+  return checkpointed;
 }
 
 export { cache as agentDatabaseLifecycle };

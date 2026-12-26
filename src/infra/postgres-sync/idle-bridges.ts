@@ -22,6 +22,12 @@ function closeIdleBridges(): void {
   }
 }
 
+export function closeAllIdlePostgresBridges(): number {
+  const count = idleBridges.size;
+  closeIdleBridges();
+  return count;
+}
+
 function unwatch(): void {
   if (!idleBridges.size) {
     process.off("beforeExit", closeIdleBridges);

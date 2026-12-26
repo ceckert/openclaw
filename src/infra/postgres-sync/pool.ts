@@ -16,6 +16,7 @@ import { resolveRuntimeProcessEntrypointUrl } from "../runtime-process-url.js";
 import { resolveRuntimeWorkerThreadExecArgv } from "../runtime-worker-url.js";
 import { recordPostgresPoolSelfRoot, trackNativeWorkerForCpu } from "../worker-cpu.js";
 import { withWorkerRoleName, workerScriptName } from "../worker-diagnostic-script.js";
+import { closeAllIdlePostgresBridges } from "./idle-bridges.js";
 import {
   closePostgresPool,
   postgresPoolState as state,
@@ -108,7 +109,13 @@ function startPool(): PostgresPoolEndpoints {
           ),
         ),
       );
-      worker.once("message", () => resolve());
+      const onMessage = (message: unknown) => {
+        if (message && typeof message === "object" && "poolReady" in message) {
+          worker.off("message", onMessage);
+          resolve();
+        }
+      };
+      worker.on("message", onMessage);
     });
     void ready.catch(() => {});
     state.ready[index] = ready;
@@ -228,4 +235,78 @@ export async function preparePostgresPoolForUpdate(nextStep: string): Promise<vo
       workers.forEach((worker) => worker.unref());
     }
   }
+}
+
+const POSTGRES_POOL_DRAIN_TIMEOUT_MS = 5_000;
+
+function drainWorker(worker: Worker): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      worker.off("message", onMessage);
+      worker.off("exit", finish);
+      worker.off("error", finish);
+      resolve();
+    };
+    const onMessage = (message: unknown) => {
+      if (message && typeof message === "object" && "poolDrained" in message) {
+        finish();
+      }
+    };
+    const timer = setTimeout(finish, POSTGRES_POOL_DRAIN_TIMEOUT_MS);
+    timer.unref?.();
+    worker.on("message", onMessage);
+    worker.once("exit", finish);
+    worker.once("error", finish);
+    try {
+      worker.postMessage({ drainTimeoutMs: POSTGRES_POOL_DRAIN_TIMEOUT_MS - 1_000 }, []);
+    } catch {
+      finish();
+    }
+  });
+}
+
+export async function suspendPostgresPool(): Promise<{ drainedWorkers: number }> {
+  closeAllIdlePostgresBridges();
+  const workers = state.workers ? [...state.workers] : [];
+  const hadPool = workers.length > 0 || state.endpoints !== undefined;
+  state.suspended = true;
+  if (hadPool) {
+    state.wasActiveBeforeSuspend = true;
+  }
+  if (workers.length > 0) {
+    workers.forEach((worker) => worker.ref());
+    try {
+      await Promise.all(workers.map(drainWorker));
+    } finally {
+      workers.forEach((worker) => worker.unref());
+    }
+  }
+  await closePostgresPool();
+  return { drainedWorkers: workers.length };
+}
+
+export async function resumePostgresPool(): Promise<{ resumed: boolean }> {
+  const shouldStart =
+    state.wasActiveBeforeSuspend === true ||
+    Object.values(getDatabaseEngineSelection()?.effectiveEngines ?? {}).includes("postgres");
+  state.suspended = false;
+  state.wasActiveBeforeSuspend = false;
+  if (!shouldStart) {
+    return { resumed: true };
+  }
+  getPostgresPool();
+  const workers = state.workers ?? [];
+  workers.forEach((worker) => worker.ref());
+  try {
+    await Promise.all(state.ready);
+  } finally {
+    workers.forEach((worker) => worker.unref());
+  }
+  return { resumed: true };
 }

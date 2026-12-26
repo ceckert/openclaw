@@ -60,6 +60,17 @@ export type MattermostChannel = {
   team_id?: string | null;
 };
 
+const MattermostReactionSchema = z
+  .object({
+    user_id: z.string(),
+    post_id: z.string().optional(),
+    emoji_name: z.string(),
+    create_at: z.number().nullable().optional(),
+  })
+  .passthrough();
+
+export type MattermostReaction = z.infer<typeof MattermostReactionSchema>;
+
 export const MattermostPostSchema = z
   .object({
     id: z.string(),
@@ -70,8 +81,17 @@ export const MattermostPostSchema = z
     type: z.string().nullable().optional(),
     root_id: z.string().nullable().optional(),
     create_at: z.number().nullable().optional(),
-    delete_at: z.number().nullable().optional(),
     update_at: z.number().nullable().optional(),
+    edit_at: z.number().nullable().optional(),
+    delete_at: z.number().nullable().optional(),
+    has_reactions: z.boolean().nullable().optional(),
+    metadata: z
+      .object({
+        reactions: z.array(MattermostReactionSchema).nullable().optional(),
+      })
+      .passthrough()
+      .nullable()
+      .optional(),
     props: z.record(z.string(), z.unknown()).nullable().optional(),
   })
   .passthrough();
@@ -313,13 +333,21 @@ export async function fetchMattermostChannelPosts(
     limit?: number;
     before?: string;
     after?: string;
+    since?: number;
     skipFetchThreads?: boolean;
   } = {},
 ): Promise<{ messages: MattermostPost[]; hasMore: boolean }> {
   const before = normalizeOptionalString(options.before);
   const after = normalizeOptionalString(options.after);
+  const since =
+    typeof options.since === "number" && Number.isFinite(options.since) && options.since >= 0
+      ? Math.floor(options.since)
+      : undefined;
   if (before && after) {
     throw new Error("Mattermost read accepts either before or after, not both.");
+  }
+  if (since !== undefined && (before || after)) {
+    throw new Error("Mattermost read accepts since or before/after, not both.");
   }
 
   if (options.limit !== undefined && (!Number.isSafeInteger(options.limit) || options.limit <= 0)) {
@@ -332,6 +360,9 @@ export async function fetchMattermostChannelPosts(
   }
   if (after) {
     query.set("after", after);
+  }
+  if (since !== undefined) {
+    query.set("since", String(since));
   }
   if (options.skipFetchThreads) {
     query.set("skipFetchThreads", "true");
@@ -348,6 +379,45 @@ export async function fetchMattermostChannelPosts(
     messages: parsed.data.order.map((postId) => parsed.data.posts[postId] as MattermostPost),
     hasMore: Boolean(after ? parsed.data.next_post_id : parsed.data.prev_post_id),
   };
+}
+
+export async function fetchMattermostPostReactions(
+  client: MattermostClient,
+  postId: string,
+): Promise<MattermostReaction[]> {
+  const response = await client.request<unknown>(`/posts/${encodeURIComponent(postId)}/reactions`);
+  if (!Array.isArray(response)) {
+    return [];
+  }
+  const reactions: MattermostReaction[] = [];
+  for (const item of response) {
+    const parsed = MattermostReactionSchema.safeParse(item);
+    if (parsed.success) {
+      reactions.push(parsed.data);
+    }
+  }
+  return reactions;
+}
+
+export async function fetchMattermostUserChannels(
+  client: MattermostClient,
+  userId: string,
+): Promise<MattermostChannel[]> {
+  const response = await client.request<MattermostChannel[]>(
+    `/users/${encodeURIComponent(userId)}/channels?per_page=200`,
+  );
+  return Array.isArray(response) ? response : [];
+}
+
+export async function fetchMattermostTeamChannels(
+  client: MattermostClient,
+  userId: string,
+  teamId: string,
+): Promise<MattermostChannel[]> {
+  const response = await client.request<MattermostChannel[]>(
+    `/users/${encodeURIComponent(userId)}/teams/${encodeURIComponent(teamId)}/channels`,
+  );
+  return Array.isArray(response) ? response : [];
 }
 
 export async function fetchMattermostChannelByName(

@@ -18,6 +18,7 @@ import * as lifecycleOps from "./service/ops-lifecycle.js";
 import * as mutationOps from "./service/ops-mutations.js";
 import * as readOps from "./service/ops-read.js";
 import * as runOps from "./service/ops-run.js";
+import * as sleepOps from "./service/ops-sleep.js";
 import * as streamOps from "./service/ops-stream.js";
 import { reauthorizeOpenClawIdJobs } from "./service/reauthorize-openclaw-id.js";
 import type { OnExitRunOptions } from "./service/run-options.js";
@@ -125,6 +126,12 @@ export class CronService implements CronServiceContract {
 
   resumeScheduling() {
     lifecycleOps.resumeScheduling(this.state);
+  }
+
+  async reconcileAfterSleep(
+    params: sleepOps.CronReconcileAfterSleepParams,
+  ): Promise<sleepOps.CronReconcileAfterSleepResult> {
+    return await sleepOps.reconcileAfterSleep(this.state, params);
   }
 
   getSuspensionBlockerCount() {

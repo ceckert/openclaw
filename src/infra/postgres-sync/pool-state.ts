@@ -15,6 +15,8 @@ type PoolState = {
   ready: Promise<void>[];
   refresh?: () => void;
   failure?: Error;
+  suspended?: boolean;
+  wasActiveBeforeSuspend?: boolean;
 };
 
 const inherited: { postgresPool?: PostgresPoolEndpoints } | null = workerData;
@@ -27,11 +29,17 @@ export const postgresPoolState = resolveGlobalSingleton<PoolState>(
     ready: [],
     refresh: undefined,
     failure: undefined,
+    suspended: false,
+    wasActiveBeforeSuspend: false,
   }),
 );
 
 export function recordPostgresPoolFailure(error: Error): void {
-  if (!postgresPoolState.nextStep && !postgresPoolState.endpoints?.nextStep) {
+  if (
+    !postgresPoolState.suspended &&
+    !postgresPoolState.nextStep &&
+    !postgresPoolState.endpoints?.nextStep
+  ) {
     postgresPoolState.failure ??= error;
   }
 }

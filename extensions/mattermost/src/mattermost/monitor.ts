@@ -33,6 +33,12 @@ import { createMattermostReactionHandler } from "./monitor-reactions.js";
 import { createMattermostMonitorResources } from "./monitor-resources.js";
 import { registerMattermostMonitorSlashCommands } from "./monitor-slash.js";
 import { createMattermostSystemEventHandler } from "./monitor-system-events.js";
+import {
+  createMattermostSleepController,
+  registerMattermostSleepController,
+  resumeMattermostMonitors,
+  suspendMattermostMonitors,
+} from "./monitor-sleep.js";
 import type { MattermostMonitorContext } from "./monitor-types.js";
 import { createMattermostConnectOnce, type MattermostEventPayload } from "./monitor-websocket.js";
 import { runWithReconnect } from "./reconnect.js";
@@ -46,6 +52,8 @@ import {
 } from "./runtime-api.js";
 import { cleanupSlashCommands } from "./slash-commands.js";
 import { deactivateSlashCommands, getSlashCommandState } from "./slash-state.js";
+
+export { resumeMattermostMonitors, suspendMattermostMonitors };
 
 type MonitorMattermostOpts = {
   botToken?: string;
@@ -345,19 +353,49 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
     },
   });
   let sequence = 1;
-  const connectOnce = createMattermostConnectOnce({
+  const sleepController = createMattermostSleepController({
+    accountId: account.accountId,
+    client,
+    botUserId,
+    outerAbortSignal: opts.abortSignal,
+    onPosted: ingress.receive,
+    onEdited: groupHistory.edit,
+    onReaction: handleReactionEvent,
+    runtime,
+  });
+  const unregisterSleepController = registerMattermostSleepController(sleepController);
+  let currentAttemptAbortSignal: AbortSignal | undefined;
+  const connectOnceRaw = createMattermostConnectOnce({
     wsUrl: `${baseUrl.replace(/^http/i, "ws")}/api/v4/websocket`,
     botToken,
     abortSignal: opts.abortSignal,
+    getAttemptAbortSignal: () => currentAttemptAbortSignal,
+    isSuspended: sleepController.isSuspended,
+    onAuthenticated: sleepController.onAuthenticated,
     statusSink: opts.statusSink,
     runtime,
     nextSeq: () => sequence++,
     getBotUpdateAt: async () => (await fetchMattermostMe(client)).update_at ?? 0,
-    onPosted: ingress.receive,
-    onEdited: groupHistory.edit,
+    onPosted: async (rawEvent) => {
+      sleepController.recordIncomingRawEvent(rawEvent);
+      await ingress.receive(rawEvent);
+    },
+    onEdited: (post) => {
+      sleepController.recordEditedPost(post);
+      groupHistory.edit(post);
+    },
     onReaction: handleReactionEvent,
     onSystemEvent: handleSystemEvent,
   });
+  const connectOnce = async () => {
+    currentAttemptAbortSignal = sleepController.beginConnectAttempt();
+    try {
+      await connectOnceRaw();
+    } finally {
+      currentAttemptAbortSignal = undefined;
+      sleepController.endConnectAttempt();
+    }
+  };
 
   let slashShutdownCleanup: Promise<void> | null = null;
   if (slashEnabled) {
@@ -387,6 +425,8 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
   try {
     await runWithReconnect(connectOnce, {
       abortSignal: opts.abortSignal,
+      waitWhilePaused: sleepController.waitWhilePaused,
+      consumeImmediateReconnect: sleepController.consumeImmediateReconnect,
       onError: (err) => {
         runtime.error?.(`mattermost connection failed: ${String(err)}`);
         publishMattermostRecoveringStatus(opts.statusSink, err);
@@ -398,6 +438,7 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
   } catch (error) {
     connectionFailure = { error };
   } finally {
+    unregisterSleepController();
     shutdown.abort();
     const pendingKeys = new Set([...pendingPosts].map(buildDebounceKey));
     for (const key of pendingKeys) {
