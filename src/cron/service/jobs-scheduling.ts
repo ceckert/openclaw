@@ -676,6 +676,25 @@ function deferredUserWindowUpdate(
   return retryAtMs !== deferred.retryAtMs ? { ...deferred, retryAtMs } : undefined;
 }
 
+export function isSuppressedBackgroundHeartbeatJob(job: CronJob): boolean {
+  const declarationKey = job.declarationKey?.trim().toLowerCase();
+  if (declarationKey?.startsWith("heartbeat:") || declarationKey?.startsWith("heartbeat-task:")) {
+    return true;
+  }
+  const payloadKind: string = job.payload.kind;
+  if (payloadKind === "heartbeat") {
+    return true;
+  }
+  if (
+    job.idleOnly === true &&
+    job.payload.kind === "agentTurn" &&
+    job.payload.skipIfScratchEmpty === true
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function needsCronTimerMaintenance(
   job: CronJob,
   nowMs: number,
@@ -683,6 +702,15 @@ export function needsCronTimerMaintenance(
 ): boolean {
   if (hasActiveCronRun(job, false)) {
     return false;
+  }
+  if (options?.skipSuppressedHeartbeatsBeforeMs !== undefined) {
+    return (
+      isJobEnabled(job) &&
+      isTimeScheduledJob(job) &&
+      isSuppressedBackgroundHeartbeatJob(job) &&
+      hasScheduledNextRunAtMs(job.state.nextRunAtMs) &&
+      job.state.nextRunAtMs <= options.skipSuppressedHeartbeatsBeforeMs
+    );
   }
   if (options?.activeHoursUserTimezone !== undefined) {
     return deferredUserWindowUpdate(job, nowMs, options) !== undefined;
@@ -711,6 +739,27 @@ export function recomputeSingleJobForMaintenance(
   ownership: CronScheduleOwnership,
 ): boolean {
   const now = opts.nowMs ?? state.deps.nowMs();
+  if (opts.skipSuppressedHeartbeatsBeforeMs !== undefined) {
+    const cutoffMs = opts.skipSuppressedHeartbeatsBeforeMs;
+    if (
+      !isJobEnabled(job) ||
+      !isTimeScheduledJob(job) ||
+      !isSuppressedBackgroundHeartbeatJob(job) ||
+      hasActiveCronRun(job, ownership.isJobActive(job.id)) ||
+      !hasScheduledNextRunAtMs(job.state.nextRunAtMs) ||
+      job.state.nextRunAtMs > cutoffMs
+    ) {
+      return false;
+    }
+    job.state.startupCatchupAtMs = undefined;
+    job.state.pacedNextRunAtMs = undefined;
+    job.state.forcePreservedNextRunAtMs = undefined;
+    job.state.admissionDeferred = undefined;
+    const nextRunAtMs = computeJobNextRunAtMs(job, cutoffMs);
+    job.state.nextRunAtMs =
+      nextRunAtMs !== undefined && nextRunAtMs > cutoffMs ? nextRunAtMs : undefined;
+    return true;
+  }
   if (opts.activeHoursUserTimezone !== undefined) {
     if (hasActiveCronRun(job, ownership.isJobActive(job.id))) {
       return false;

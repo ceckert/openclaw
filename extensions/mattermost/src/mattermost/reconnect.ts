@@ -7,10 +7,18 @@ export async function runWithReconnect(
     onError?: (err: unknown) => void;
     onReconnect?: (delayMs: number) => void;
     reconnectAfterClose?: boolean;
+    waitWhilePaused?: () => Promise<void>;
+    consumeImmediateReconnect?: () => boolean;
   } = {},
 ): Promise<void> {
   let retryDelay = 2000;
   while (!opts.abortSignal?.aborted) {
+    if (opts.waitWhilePaused) {
+      await opts.waitWhilePaused();
+      if (opts.abortSignal?.aborted) {
+        return;
+      }
+    }
     let failed = false;
     try {
       await connectFn();
@@ -23,6 +31,17 @@ export async function runWithReconnect(
     }
     if (opts.abortSignal?.aborted) {
       return;
+    }
+    if (opts.waitWhilePaused) {
+      await opts.waitWhilePaused();
+      if (opts.abortSignal?.aborted) {
+        return;
+      }
+    }
+    if (opts.consumeImmediateReconnect?.()) {
+      retryDelay = 2000;
+      opts.onReconnect?.(0);
+      continue;
     }
     if (!failed) {
       retryDelay = 2000;

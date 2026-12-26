@@ -54,6 +54,7 @@ const CORE_GATEWAY_HANDLER_MODULES = {
     import("./cron-migration.js").then((module) => ({
       "cron.migration": module.handleCronMigration,
     })),
+  database: () => import("./database.js").then((module) => module.databaseHandlers),
   devices: () => import("./devices.js").then((module) => module.deviceHandlers),
   "device-pair-code": () =>
     import("./device-pair-code.js").then((module) => module.devicePairCodeHandlers),
