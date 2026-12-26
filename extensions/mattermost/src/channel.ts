@@ -662,6 +662,10 @@ export const mattermostPlugin: ChannelPlugin<ResolvedMattermostAccount> = create
           statusSink,
         });
       },
+      suspendAccounts: async () =>
+        await (await import("./mattermost/monitor.js")).suspendMattermostMonitors(),
+      resumeAccounts: async (params) =>
+        await (await import("./mattermost/monitor.js")).resumeMattermostMonitors(params),
     },
   },
   pairing: {

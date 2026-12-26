@@ -125,6 +125,44 @@ export const cronHandlers: GatewayRequestHandlers = {
     }
     respond(true, await context.cron.status(), undefined);
   },
+  "cron.reconcileAfterSleep": async ({ params, respond, context }) => {
+    if (
+      !params ||
+      typeof params !== "object" ||
+      Array.isArray(params) ||
+      typeof params.sleptAtMs !== "number" ||
+      !Number.isFinite(params.sleptAtMs) ||
+      params.sleptAtMs < 0 ||
+      typeof params.wokeAtMs !== "number" ||
+      !Number.isFinite(params.wokeAtMs) ||
+      params.wokeAtMs < params.sleptAtMs ||
+      (params.skipSuppressedHeartbeats !== undefined &&
+        typeof params.skipSuppressedHeartbeats !== "boolean")
+    ) {
+      respondInvalidCronParams(
+        respond,
+        "cron.reconcileAfterSleep",
+        "sleptAtMs and wokeAtMs must be finite timestamps with wokeAtMs >= sleptAtMs",
+      );
+      return;
+    }
+    if (!context.cron.reconcileAfterSleep) {
+      respond(
+        false,
+        undefined,
+        errorShape(ErrorCodes.UNAVAILABLE, "cron service does not support sleep reconciliation"),
+      );
+      return;
+    }
+    const result = await context.cron.reconcileAfterSleep({
+      sleptAtMs: params.sleptAtMs,
+      wokeAtMs: params.wokeAtMs,
+      ...(params.skipSuppressedHeartbeats !== undefined
+        ? { skipSuppressedHeartbeats: params.skipSuppressedHeartbeats }
+        : {}),
+    });
+    respond(true, result, undefined);
+  },
   "cron.get": scopedCronJobHandler(
     "cron.get",
     validateCronGetParams,

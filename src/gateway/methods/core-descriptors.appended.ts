@@ -90,4 +90,9 @@ export const CORE_GATEWAY_METHOD_SPECS_APPENDED = [
     SIDECAR_CONTROL_PLANE_WRITE,
   ],
   ["health.ping", "health-ping", "operator.read", "2026.12"],
+  ["channels.mattermost.suspend", "channels", "operator.admin", "2026.12"],
+  ["channels.mattermost.resume", "channels", "operator.admin", "2026.12"],
+  ["database.suspend", "database", "operator.admin", "2026.12"],
+  ["database.resume", "database", "operator.admin", "2026.12"],
+  ["cron.reconcileAfterSleep", "cron", "operator.admin", "2026.12"],
 ] as const satisfies readonly CoreGatewayMethodSpecRow[];

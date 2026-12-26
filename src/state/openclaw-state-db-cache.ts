@@ -13,6 +13,7 @@ import {
 import { isSqliteCorruptionError } from "../infra/sqlite-error-diagnostics.js";
 import { throwSqliteLifecycleErrors } from "../infra/sqlite-lifecycle-errors.js";
 import { createSqliteTerminalOpenLatch } from "../infra/sqlite-terminal-open-latch.js";
+import { truncateSqliteWal } from "../infra/sqlite-wal-checkpoint.js";
 import type { DatabasePathIdentity } from "../infra/sqlite-worker-identity.js";
 import { readGlobalSingleton, resolveGlobalSingleton } from "../shared/global-singleton.js";
 import { OpenClawQuarantineReadCleanupError } from "./openclaw-quarantine-error.js";
@@ -640,6 +641,19 @@ export function isOpenClawStateDatabaseOpen(pathname?: string): boolean {
     return cachedDatabases.get(resolveDatabasePath({ path: pathname }))?.db.isOpen === true;
   }
   return Array.from(cachedDatabases.values()).some((database) => database.db.isOpen);
+}
+
+export function checkpointOpenLocalStateDatabases(): number {
+  const handles = new Set([...cachedDatabases.values(), ...retainedDatabaseHandles.values()]);
+  let checkpointed = 0;
+  for (const database of handles) {
+    if (!database.db.isOpen || isPostgresSqlConnection(database.db)) {
+      continue;
+    }
+    truncateSqliteWal(database.db, database.path);
+    checkpointed += 1;
+  }
+  return checkpointed;
 }
 
 export function closeOpenClawStateDatabaseForTest(): void {
