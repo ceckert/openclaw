@@ -93,4 +93,9 @@ export const CORE_GATEWAY_METHOD_SPECS_APPENDED = [
   ["usage.account", "usage", "operator.admin", "2026.12", OBSERVATION],
   ["sessions.forceKill", "sessions-force-kill", "operator.admin", "2026.12", { startup: true }],
   ["sandbox.recreate", "sandbox", "operator.admin", "2026.12", CONTROL_PLANE_WRITE],
+  ["channels.mattermost.suspend", "channels", "operator.admin", "2026.12"],
+  ["channels.mattermost.resume", "channels", "operator.admin", "2026.12"],
+  ["database.suspend", "database", "operator.admin", "2026.12"],
+  ["database.resume", "database", "operator.admin", "2026.12"],
+  ["cron.reconcileAfterSleep", "cron", "operator.admin", "2026.12"],
 ] as const satisfies readonly CoreGatewayMethodSpecRow[];
