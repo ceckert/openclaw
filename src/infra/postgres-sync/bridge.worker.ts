@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { parentPort, workerData, type MessagePort } from "node:worker_threads";
 import pg, { type QueryResult } from "pg";
 import {
@@ -24,6 +25,9 @@ import type {
 import { traceStatementTargets } from "./statement-targets.js";
 
 const { host: serviceHost, peers }: PostgresPoolWorkerData = workerData;
+const activeConnectionClosers = new Set<() => Promise<void>>();
+const inflightRequests = new Set<Promise<void>>();
+
 function watchPeer({ port, signal }: PostgresPoolEndpoint) {
   port.on("close", () => {
     const peer = new Int32Array(signal);
@@ -32,7 +36,27 @@ function watchPeer({ port, signal }: PostgresPoolEndpoint) {
   });
 }
 peers.forEach(watchPeer);
-parentPort?.on("message", (message: { watch: PostgresPoolEndpoint }) => watchPeer(message.watch));
+parentPort?.on("message", (message: { watch?: PostgresPoolEndpoint; drainTimeoutMs?: number }) => {
+  if (message.watch) {
+    watchPeer(message.watch);
+    return;
+  }
+  const { drainTimeoutMs } = message;
+  if (drainTimeoutMs !== undefined) {
+    void (async () => {
+      if (inflightRequests.size > 0) {
+        await Promise.race([
+          Promise.allSettled(inflightRequests),
+          delay(drainTimeoutMs, undefined, { ref: false }),
+        ]);
+      }
+      const closers = [...activeConnectionClosers];
+      activeConnectionClosers.clear();
+      await Promise.allSettled(closers.map((closeAsync) => closeAsync()));
+      parentPort?.postMessage({ poolDrained: true }, []);
+    })();
+  }
+});
 
 function attachHost(host: MessagePort) {
   const clients = new Set<() => void>();
@@ -212,12 +236,17 @@ function attachConnection(data: BridgeWorkerData, clients: Set<() => void>) {
   let client: pg.Client;
   let statements: ReturnType<typeof createStatementCache>;
   let connectionError: Error | undefined;
-  const close = () => {
+  const closeAsync = async () => {
     clients.delete(close);
+    activeConnectionClosers.delete(closeAsync);
     port.close();
-    void client?.end().catch(() => {});
+    await client?.end().catch(() => {});
+  };
+  const close = () => {
+    void closeAsync();
   };
   clients.add(close);
+  activeConnectionClosers.add(closeAsync);
   port.on("close", close);
 
   function send(reply: BridgeReply) {
@@ -623,7 +652,10 @@ function attachConnection(data: BridgeWorkerData, clients: Set<() => void>) {
   }
 
   port.on("message", (request: BridgeRequest) => {
-    void handleRequest(request);
+    const pending = handleRequest(request).finally(() => {
+      inflightRequests.delete(pending);
+    });
+    inflightRequests.add(pending);
   });
 }
 attachHost(serviceHost);

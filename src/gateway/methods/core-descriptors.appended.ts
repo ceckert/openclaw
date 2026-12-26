@@ -95,4 +95,9 @@ export const CORE_GATEWAY_METHOD_SPECS_APPENDED = [
   ["sessions.forceKill", "sessions-force-kill", "operator.admin", "2026.12", { startup: true }],
   ["sandbox.recreate", "sandbox", "operator.admin", "2026.12", CONTROL_PLANE_WRITE],
   ["sessions.subagentRecovery", "sessions-subagent-recovery", "operator.write", "2026.12"],
+  ["channels.mattermost.suspend", "channels", "operator.admin", "2026.12"],
+  ["channels.mattermost.resume", "channels", "operator.admin", "2026.12"],
+  ["database.suspend", "database", "operator.admin", "2026.12"],
+  ["database.resume", "database", "operator.admin", "2026.12"],
+  ["cron.reconcileAfterSleep", "cron", "operator.admin", "2026.12"],
 ] as const satisfies readonly CoreGatewayMethodSpecRow[];

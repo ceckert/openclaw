@@ -221,10 +221,31 @@ export type ChannelGatewayContext<ResolvedAccount = unknown> = {
 export type ChannelGatewayContextV2<ResolvedAccount = unknown> =
   ChannelGatewayContext<ResolvedAccount> & { scheduler: PluginServiceSchedulerV1 };
 
+export type ChannelSuspendAccountsResult = {
+  suspended: boolean;
+  suspendedAtMs: number;
+  lastSeenPostByChannel: Record<string, string>;
+};
+
+export type ChannelResumeAccountsParams = {
+  sinceMs: number;
+  lastSeenPostByChannel?: Record<string, string>;
+  immediateReconnect?: boolean;
+};
+
+export type ChannelResumeAccountsResult = {
+  resumed: boolean;
+  reconnectedMs: number;
+  channelsChecked: number;
+  replayedEvents: number;
+};
+
 export type ChannelGatewayAdapter<ResolvedAccount = unknown> = {
   apiVersion?: 1;
   startAccount?: (ctx: ChannelGatewayContext<ResolvedAccount>) => Promise<unknown>;
   stopAccount?: (ctx: ChannelGatewayContext<ResolvedAccount>) => Promise<void>;
+  suspendAccounts?: () => Promise<ChannelSuspendAccountsResult>;
+  resumeAccounts?: (params: ChannelResumeAccountsParams) => Promise<ChannelResumeAccountsResult>;
   resolveGatewayAuthBypassPaths?: (params: { cfg: OpenClawConfig }) => string[];
   loginWithQrStart?: (params: {
     accountId?: string;

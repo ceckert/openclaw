@@ -142,27 +142,32 @@ it("preserves list revisions for large Unicode and escaped payloads", async () =
   expect((await listPage(state)).snapshotRevision).not.toBe(page.snapshotRevision);
 });
 
-it("filters normalized agent owners across explicit, session-scoped, and default jobs", async () => {
-  const state = listState(
-    { id: "job-main", agentId: "main" },
-    { id: "job-ops", agentId: "ops" },
-    { id: "job-unset" },
-    { id: "job-scoped", sessionKey: "agent:ops:main" },
-  );
-  let defaultAgentId = " Ops ";
-  const resolveDefaultAgentId = vi.fn(() => defaultAgentId);
-  state.deps.resolveDefaultAgentId = resolveDefaultAgentId;
+it.each([true, false])(
+  "filters normalized agent owners across explicit, session-scoped, and default jobs (scheduler started: %s)",
+  async (started) => {
+    const state = listState(
+      { id: "job-main", agentId: "main" },
+      { id: "job-ops", agentId: "ops" },
+      { id: "job-unset" },
+      { id: "job-scoped", sessionKey: "agent:ops:main" },
+    );
+    state.schedulerStarted = started;
+    const callsPerPage = started ? 1 : 2;
+    let defaultAgentId = " Ops ";
+    const resolveDefaultAgentId = vi.fn(() => defaultAgentId);
+    state.deps.resolveDefaultAgentId = resolveDefaultAgentId;
 
-  const page = await listPage(state, { agentId: " OPS " });
+    const page = await listPage(state, { agentId: " OPS " });
 
-  expect(page.jobs.map((job) => job.id)).toEqual(["job-ops", "job-scoped", "job-unset"]);
-  expect(resolveDefaultAgentId).toHaveBeenCalledOnce();
+    expect(page.jobs.map((job) => job.id)).toEqual(["job-ops", "job-scoped", "job-unset"]);
+    expect(resolveDefaultAgentId).toHaveBeenCalledTimes(callsPerPage);
 
-  defaultAgentId = "main";
-  const changed = await listPage(state, { agentId: "ops" });
-  expect(changed.jobs.map((job) => job.id)).toEqual(["job-ops", "job-scoped"]);
-  expect(resolveDefaultAgentId).toHaveBeenCalledTimes(2);
-});
+    defaultAgentId = "main";
+    const changed = await listPage(state, { agentId: "ops" });
+    expect(changed.jobs.map((job) => job.id)).toEqual(["job-ops", "job-scoped"]);
+    expect(resolveDefaultAgentId).toHaveBeenCalledTimes(2 * callsPerPage);
+  },
+);
 
 it("shares immutable requested rows until a list revision changes", async () => {
   const state = listState(...["alpha", "beta", "gamma"].map((name) => ({ name })));
@@ -328,6 +333,7 @@ it("preserves callback failure and subsequent reads when the logger throws", asy
   let now = 0;
   vi.spyOn(performance, "now").mockImplementation(() => now);
   const state = listState({});
+  state.schedulerStarted = true;
   const failure = new Error("synthetic selected-row failure");
   const warn = vi.fn(() => {
     throw new Error("synthetic logger failure");

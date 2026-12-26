@@ -34,7 +34,6 @@ const MattermostEventPayloadSchema = z.object({
     .object({
       post: z.unknown().optional(),
       reaction: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
-      // Membership events name the affected user here; `remover_id` is the actor on removal.
       user_id: z.string().optional(),
       remover_id: z.string().optional(),
       channel_id: z.string().optional(),
@@ -69,13 +68,15 @@ type CreateMattermostConnectOnceOpts = {
   wsUrl: string;
   botToken: string;
   abortSignal?: AbortSignal;
+  getAttemptAbortSignal?: () => AbortSignal | undefined;
+  isSuspended?: () => boolean;
+  onAuthenticated?: () => void;
   statusSink?: (patch: Partial<ChannelAccountSnapshot>) => void;
   runtime: RuntimeEnv;
   nextSeq: () => number;
   onPosted: (rawEvent: string) => Promise<void>;
   onEdited?: (post: MattermostPost) => void;
   onReaction: (payload: MattermostEventPayload) => Promise<void>;
-  /** Edits, deletions and channel membership changes; omitted when the monitor ignores them. */
   onSystemEvent?: (payload: MattermostEventPayload) => Promise<void>;
   getBotUpdateAt: () => Promise<number>;
 };
@@ -101,8 +102,35 @@ export function createMattermostConnectOnce(
       handshakeTimeout: MATTERMOST_WEBSOCKET_HANDSHAKE_TIMEOUT_MS,
       ...(agent ? { agent } : {}),
     });
+    const attemptAbortSignal = opts.getAttemptAbortSignal?.();
     const onAbort = () => ws.terminate();
+    const onSuspendAbort = () => {
+      try {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.close(1000, "suspended");
+          const fallback = setTimeout(() => {
+            try {
+              ws.terminate();
+            } catch {}
+          }, 500);
+          fallback.unref?.();
+          ws.once("close", () => clearTimeout(fallback));
+        } else {
+          ws.terminate();
+        }
+      } catch {
+        try {
+          ws.terminate();
+        } catch {}
+      }
+    };
     opts.abortSignal?.addEventListener("abort", onAbort, { once: true });
+    attemptAbortSignal?.addEventListener("abort", onSuspendAbort, { once: true });
+    if (opts.abortSignal?.aborted) {
+      onAbort();
+    } else if (attemptAbortSignal?.aborted) {
+      onSuspendAbort();
+    }
 
     try {
       return await new Promise<void>((resolve, reject) => {
@@ -255,6 +283,7 @@ export function createMattermostConnectOnce(
             clearTimeout(authTimer);
             authTimer = undefined;
             opts.statusSink?.(channelReadyPatch());
+            opts.onAuthenticated?.();
             return;
           }
 
@@ -307,16 +336,17 @@ export function createMattermostConnectOnce(
           });
           stopHealthChecks();
           const message = reason.toString("utf8");
+          const suspendedClose = opts.isSuspended?.() === true;
           opts.statusSink?.({
             connected: false,
-            lifecycle: "recovering",
+            lifecycle: suspendedClose ? "stopped" : "recovering",
             lastDisconnect: {
               at: Date.now(),
               status: code,
               error: message || undefined,
             },
           });
-          if (opened && authenticated) {
+          if ((opened && authenticated) || suspendedClose) {
             resolve();
             return;
           }
@@ -355,6 +385,7 @@ export function createMattermostConnectOnce(
       });
     } finally {
       opts.abortSignal?.removeEventListener("abort", onAbort);
+      attemptAbortSignal?.removeEventListener("abort", onSuspendAbort);
     }
   };
 }

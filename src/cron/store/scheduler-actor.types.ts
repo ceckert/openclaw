@@ -16,6 +16,7 @@ export type CronScheduleMaintenanceOptions = {
   repairFutureCronNextRunAtMs?: boolean;
   preserveDisabledJobId?: string;
   skipScheduleErrorHandling?: boolean;
+  skipSuppressedHeartbeatsBeforeMs?: number;
 };
 
 export type CronSchedulerConfig = {
