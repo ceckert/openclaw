@@ -240,6 +240,15 @@ describe("last-known-good promotion after accepted writes", () => {
       if (truncated) {
         expect(entry?.lastKnownGood).toBeUndefined();
         expect(entry?.lastObservedSuspiciousSignature).toContain("inherited-config-anomaly");
+        const context = normalizeConfigIoDeps({ env, configPath, homedir: () => root });
+        expect(
+          (await captureConfigHealthBaselineForWrite(context, configPath, current))
+            ?.preserveBaseline,
+        ).toBe(true);
+        observeConfigSnapshotSync(context, current);
+        expect(
+          readConfigHealthStateFromStore(deps).entries?.[configPath]?.lastKnownGood,
+        ).toBeUndefined();
         await expectPromotion(io, current, false);
       } else {
         expect(entry?.lastKnownGood?.bytes).toBe(Buffer.byteLength(current.raw!));
