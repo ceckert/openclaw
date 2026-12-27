@@ -35,11 +35,10 @@ it("uses only the explicit canonical locator for an older pending-final completi
 });
 
 it("does not manufacture an agent from an account, destination or destination policy key", () => {
-  expect(
-    outboundDeliveryAgentIds({
-      ...destination,
-      accountId: "traveler",
-      session: { policyKey: "agent:traveler:main" },
-    }),
-  ).toEqual([]);
+  const entry = {
+    ...destination,
+    accountId: "traveler",
+    session: { policyKey: "agent:traveler:main" },
+  };
+  expect(outboundDeliveryAgentIds(entry)).toEqual([]);
 });
