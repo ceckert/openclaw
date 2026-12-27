@@ -305,6 +305,7 @@ not coordinate ownership across Gateways: your controller must prevent a second
 adoption or explicitly recreating the old source agent. Keep independent local
 state directories and scoped database roles. SQLite shared state and local
 anchors can remain SQLite throughout this move.
+
 ### Gateway ownership in PostgreSQL
 
 By default, a lock file stops a second Gateway on the same host only. When every family uses PostgreSQL, the server can stop a second one on any host:
