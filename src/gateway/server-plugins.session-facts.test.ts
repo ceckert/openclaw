@@ -483,7 +483,7 @@ describe("trusted plugin selected session facts", () => {
         if (change === "consumer handoff") {
           await selected();
           const projection = getProjection();
-          const prepare = projection.withSelectionPreparation;
+          const prepare = projection.withSelectionPreparation.bind(projection);
           using preparation = vi.spyOn(projection, "withSelectionPreparation");
           preparation.mockImplementationOnce(async <T>(run: () => Promise<T>) => {
             const snapshot = await prepare(run);
