@@ -108,7 +108,10 @@ export function createNodeInvokeTestHarness({
     signal?: AbortSignal;
     requestParams?: Partial<Record<string, unknown>>;
     validateAgentRuntimeApprovalAuthority?: () => boolean;
-    desktopService?: Pick<NodeDesktopService, "beginComputerRequest">;
+    desktopService?: Pick<
+      NodeDesktopService,
+      "assertComputerInputAllowed" | "beginComputerRequest"
+    >;
     execApprovalManager?: {
       projectDecisionIfActive: (id: string, decision: string) => string | null;
       retainForHandoff?: (id: string) => (() => void) | null;
@@ -269,7 +272,7 @@ export function registerNodeInvokeAdmissionTests({
     const respond = await invokeNode({
       nodeRegistry,
       client: createOperatorClient(),
-      desktopService: { beginComputerRequest },
+      desktopService: { assertComputerInputAllowed: vi.fn(), beginComputerRequest },
       requestParams: {
         nodeId: "computer-node",
         command: "computer.act",
@@ -314,7 +317,7 @@ export function registerNodeInvokeAdmissionTests({
       await invokeNode({
         nodeRegistry,
         client: createOperatorClient(),
-        desktopService: { beginComputerRequest },
+        desktopService: { assertComputerInputAllowed: vi.fn(), beginComputerRequest },
         requestParams: {
           nodeId: "computer-node",
           command: "screen.snapshot",
