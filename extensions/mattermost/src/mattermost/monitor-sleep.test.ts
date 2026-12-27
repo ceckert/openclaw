@@ -529,7 +529,11 @@ describe("Mattermost monitor sleep/wake lifecycle", () => {
     expect(receivedReactions).toHaveLength(2);
     expect(
       receivedReactions.map((payload) => {
-        const parsed = JSON.parse(String(payload.data?.reaction)) as MattermostReaction;
+        const reaction = payload.data?.reaction;
+        if (typeof reaction !== "string") {
+          throw new Error("Expected a serialized Mattermost reaction");
+        }
+        const parsed = JSON.parse(reaction) as MattermostReaction;
         return `${parsed.post_id}:${parsed.user_id}:${parsed.emoji_name}`;
       }),
     ).toEqual(["post-before-edited:user-4:eyes", "post-new-1:user-3:thumbsup"]);
