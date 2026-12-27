@@ -109,17 +109,18 @@ export async function observeConfigSnapshot(
     const healthState = healthSnapshot.state;
     const backupPath = `${snapshot.path}.bak`;
     const entry = readConfigHealthEntry(healthState, snapshot.path);
-    const baseline =
-      entry.lastKnownGood ??
-      (await readConfigComparisonCopy(deps, snapshot.path)).fingerprint ??
-      undefined;
+    const copy = entry.lastKnownGood
+      ? undefined
+      : await readConfigComparisonCopy(deps, snapshot.path);
+    const baseline = entry.lastKnownGood ?? copy?.fingerprint ?? undefined;
     health.assertCurrent();
     const suspicious = await createConfigObservationCheck(deps, snapshot.path, {
       ...current,
       parsed: snapshot.parsed,
       valid: snapshot.valid,
       lastObservedSuspiciousSignature: entry.lastObservedSuspiciousSignature,
-      lastKnownGood: baseline,
+      lastKnownGood: copy?.path === backupPath ? undefined : baseline,
+      comparisonCopy: copy?.fingerprint ?? undefined,
     }).async();
     health.assertCurrent();
     if (suspicious.length === 0) {
@@ -224,7 +225,8 @@ export async function captureConfigHealthBaselineForWrite(
               ...createObservedFingerprint(source, null),
               parsed: source.parsed,
               valid: source.valid,
-              lastKnownGood: comparisonBaseline,
+              lastKnownGood: previousLastKnownGood,
+              comparisonCopy: comparisonBaseline,
               lastObservedSuspiciousSignature: entry.lastObservedSuspiciousSignature,
             }).async()
           ).length > 0;
@@ -384,17 +386,18 @@ export function observeConfigSnapshotSync(
   const healthState = readConfigHealthStateFromStore(deps);
   const backupPath = `${snapshot.path}.bak`;
   const entry = readConfigHealthEntry(healthState, snapshot.path);
-  const baseline =
+  const lastKnownGood =
     entry.lastKnownGood ??
     readConfigFingerprintForPathSync(deps, `${snapshot.path}.last-good`) ??
-    readConfigFingerprintForPathSync(deps, backupPath) ??
     undefined;
+  const baseline = lastKnownGood ?? readConfigFingerprintForPathSync(deps, backupPath) ?? undefined;
   const suspicious = createConfigObservationCheck(deps, snapshot.path, {
     ...current,
     parsed: snapshot.parsed,
     valid: snapshot.valid,
     lastObservedSuspiciousSignature: entry.lastObservedSuspiciousSignature,
-    lastKnownGood: baseline,
+    lastKnownGood,
+    comparisonCopy: baseline,
   }).sync();
   if (suspicious.length === 0) {
     const changes = resolveHealthyObservationChanges({ snapshot, current, entry });

@@ -148,7 +148,12 @@ describe("config comparison copy without recorded history", () => {
     const writer = createConfigIO({ ...deps, observe: false });
     for (const port of [19001, 19002]) {
       await writer.writeConfigFile({ gateway: { mode: "local", port } });
-      expect(await io.readConfigShrinkNotice(await writer.readConfigFileSnapshot())).toBeNull();
+      const snapshot = await writer.readConfigFileSnapshot();
+      const notice = await io.readConfigShrinkNotice(snapshot);
+      expect(notice).toContain("may still be truncated");
+      expect(notice).not.toContain(".bak");
+      expect(await io.promoteConfigSnapshotToLastKnownGood(snapshot)).toBe(false);
+      expect(fs.existsSync(`${configPath}.last-good`)).toBe(false);
     }
     expect(fs.readFileSync(`${configPath}.bak.2`, "utf8")).toBe(largeRaw);
   });
