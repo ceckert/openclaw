@@ -2,9 +2,7 @@ import { normalizeOptionalString } from "openclaw/plugin-sdk/string-coerce-runti
 import {
   fetchMattermostChannelPosts,
   fetchMattermostPostReactions,
-  fetchMattermostTeamChannels,
   fetchMattermostUserChannels,
-  fetchMattermostUserTeams,
   type MattermostChannel,
   type MattermostClient,
   type MattermostPost,
@@ -17,6 +15,7 @@ import {
 } from "./monitor-websocket.js";
 import type { RuntimeEnv } from "./runtime-api.js";
 
+const MATTERMOST_SINCE_LIMIT = 1_000;
 const MAX_SEEN_IDS = 10_000;
 const SUSPEND_CLOSE_TIMEOUT_MS = 2_000;
 const DEFAULT_RECONNECT_TIMEOUT_MS = 15_000;
@@ -97,45 +96,13 @@ async function enumerateMattermostBotChannels(
   botUserId: string,
 ): Promise<MattermostChannel[]> {
   const channelsById = new Map<string, MattermostChannel>();
-  const recordChannel = (channel: MattermostChannel) => {
+  for (const channel of await fetchMattermostUserChannels(client, botUserId)) {
     const id = normalizeOptionalString(channel.id);
-    if (id && !channelsById.has(id)) {
-      channelsById.set(id, { ...channel, id });
+    if (!id) {
+      throw new Error("Invalid channel in Mattermost recovery");
     }
-  };
-
-  let teamsError: unknown;
-  try {
-    const teams = await fetchMattermostUserTeams(client, botUserId);
-    for (const team of teams) {
-      const teamId = normalizeOptionalString(team.id);
-      if (!teamId) {
-        continue;
-      }
-      try {
-        const teamChannels = await fetchMattermostTeamChannels(client, botUserId, teamId);
-        for (const channel of teamChannels) {
-          recordChannel(channel);
-        }
-      } catch {
-        continue;
-      }
-    }
-  } catch (error) {
-    teamsError = error;
+    channelsById.set(id, channel);
   }
-
-  try {
-    const userChannels = await fetchMattermostUserChannels(client, botUserId);
-    for (const channel of userChannels) {
-      recordChannel(channel);
-    }
-  } catch (error) {
-    if (channelsById.size === 0 && teamsError) {
-      throw error;
-    }
-  }
-
   return [...channelsById.values()];
 }
 
@@ -170,6 +137,7 @@ export function createMattermostSleepController(opts: {
   const reconnectTimeoutMs = opts.reconnectTimeoutMs ?? DEFAULT_RECONNECT_TIMEOUT_MS;
   const lastSeenPostByChannel = new Map<string, string>();
   const seenPostIds = new Set<string>();
+  const seenEditKeys = new Set<string>();
   const seenReactionKeys = new Set<string>();
 
   let suspended = false;
@@ -182,7 +150,14 @@ export function createMattermostSleepController(opts: {
   let resumeDeferred: Deferred | undefined;
   let authenticatedDeferred: Deferred | undefined;
 
+  let stopped = false;
+  const requireAuthenticated = () => {
+    if (stopped || opts.outerAbortSignal?.aborted || !authenticated || suspended) {
+      throw new Error("Mattermost recovery requires an authenticated socket");
+    }
+  };
   const onOuterAbort = () => {
+    stopped = true;
     attemptAbort?.abort();
     resumeDeferred?.resolve();
     authenticatedDeferred?.resolve();
@@ -254,7 +229,9 @@ export function createMattermostSleepController(opts: {
       recordPost(channelId, post.id);
     },
     recordEditedPost: (post: MattermostPost) => {
-      recordPost(post.channel_id ?? undefined, post.id);
+      if (post.edit_at) {
+        addBounded(seenEditKeys, `${post.id}:${post.edit_at}`);
+      }
     },
     suspend: async () => {
       if (!suspended) {
@@ -269,28 +246,8 @@ export function createMattermostSleepController(opts: {
         }
       }
 
-      try {
-        const channels = await enumerateMattermostBotChannels(opts.client, opts.botUserId);
-        for (const channel of channels) {
-          if (lastSeenPostByChannel.has(channel.id)) {
-            continue;
-          }
-          try {
-            const latest = await fetchMattermostChannelPosts(opts.client, channel.id, {
-              limit: 1,
-            });
-            const latestPost = latest.messages[0];
-            if (latestPost?.id) {
-              recordPost(channel.id, latestPost.id);
-            }
-          } catch {
-            continue;
-          }
-        }
-      } catch (error) {
-        opts.runtime.error?.(
-          `mattermost suspend channel snapshot failed (${opts.accountId}): ${String(error)}`,
-        );
+      if (attemptInFlight || stopped || opts.outerAbortSignal?.aborted) {
+        throw new Error("Mattermost socket did not suspend");
       }
 
       return {
@@ -309,7 +266,9 @@ export function createMattermostSleepController(opts: {
           if (normalizedChannelId && normalizedPostId) {
             effectiveLastSeen.set(normalizedChannelId, normalizedPostId);
             addBounded(seenPostIds, normalizedPostId);
-            lastSeenPostByChannel.set(normalizedChannelId, normalizedPostId);
+            if (!lastSeenPostByChannel.has(normalizedChannelId)) {
+              lastSeenPostByChannel.set(normalizedChannelId, normalizedPostId);
+            }
           }
         }
       }
@@ -331,6 +290,7 @@ export function createMattermostSleepController(opts: {
           opts.outerAbortSignal,
         );
       }
+      requireAuthenticated();
       const reconnectedMs = Math.max(0, nowMs() - reconnectStart);
 
       const channels = await enumerateMattermostBotChannels(opts.client, opts.botUserId);
@@ -338,20 +298,17 @@ export function createMattermostSleepController(opts: {
       let replayedEvents = 0;
 
       for (const channel of channels) {
-        channelsChecked += 1;
-        let posts: MattermostPost[];
-        try {
-          const response = await fetchMattermostChannelPosts(opts.client, channel.id, {
-            since: params.sinceMs,
-            limit: 200,
-          });
-          posts = response.messages;
-        } catch (error) {
-          opts.runtime.error?.(
-            `mattermost resume backfill failed for channel ${channel.id}: ${String(error)}`,
+        requireAuthenticated();
+        const { messages: posts } = await fetchMattermostChannelPosts(opts.client, channel.id, {
+          since: Math.max(0, params.sinceMs - 1),
+          limit: 200,
+        });
+        if (posts.length >= MATTERMOST_SINCE_LIMIT) {
+          throw new Error(
+            "Mattermost reached the 1000-update recovery limit. Review channel history before advancing the recovery window.",
           );
-          continue;
         }
+        channelsChecked += 1;
 
         const chronological = posts.toSorted((left, right) => {
           const leftAt = typeof left.create_at === "number" ? left.create_at : 0;
@@ -361,6 +318,7 @@ export function createMattermostSleepController(opts: {
         const lastSeenForChannel = effectiveLastSeen.get(channel.id);
 
         for (const post of chronological) {
+          requireAuthenticated();
           const postId = normalizeOptionalString(post.id);
           if (!postId) {
             continue;
@@ -370,11 +328,8 @@ export function createMattermostSleepController(opts: {
           if (Array.isArray(post.metadata?.reactions)) {
             reactions = post.metadata.reactions;
           } else if (post.has_reactions === true) {
-            try {
-              reactions = await fetchMattermostPostReactions(opts.client, postId);
-            } catch {
-              reactions = [];
-            }
+            reactions = await fetchMattermostPostReactions(opts.client, postId);
+            requireAuthenticated();
           }
 
           for (const reaction of reactions) {
@@ -390,7 +345,7 @@ export function createMattermostSleepController(opts: {
             if (seenReactionKeys.has(reactionKey)) {
               continue;
             }
-            addBounded(seenReactionKeys, reactionKey);
+            requireAuthenticated();
             const reactionPayload: MattermostEventPayload = {
               event: "reaction_added",
               data: {
@@ -407,9 +362,11 @@ export function createMattermostSleepController(opts: {
               },
             };
             await opts.onReaction(reactionPayload);
+            addBounded(seenReactionKeys, reactionKey);
             replayedEvents += 1;
           }
 
+          requireAuthenticated();
           if (typeof post.delete_at === "number" && post.delete_at > 0) {
             continue;
           }
@@ -423,15 +380,19 @@ export function createMattermostSleepController(opts: {
           const createdBeforeSleep =
             typeof post.create_at === "number" && post.create_at < params.sinceMs;
 
+          const editKey =
+            typeof post.edit_at === "number" && post.edit_at >= params.sinceMs
+              ? `${postId}:${post.edit_at}`
+              : undefined;
           if (alreadySeen || createdBeforeSleep) {
-            if (typeof post.edit_at === "number" && post.edit_at >= params.sinceMs) {
+            if (editKey && !seenEditKeys.has(editKey)) {
               opts.onEdited({ ...post, channel_id: post.channel_id ?? channel.id });
+              addBounded(seenEditKeys, editKey);
               replayedEvents += 1;
             }
             continue;
           }
 
-          recordPost(channel.id, postId);
           const normalizedPost: MattermostPost = {
             ...post,
             channel_id: post.channel_id ?? channel.id,
@@ -452,10 +413,15 @@ export function createMattermostSleepController(opts: {
             },
           };
           await opts.onPosted(JSON.stringify(payload));
+          recordPost(channel.id, postId);
+          if (editKey) {
+            addBounded(seenEditKeys, editKey);
+          }
           replayedEvents += 1;
         }
       }
 
+      requireAuthenticated();
       return {
         resumed: true,
         reconnectedMs,
@@ -512,12 +478,7 @@ export async function resumeMattermostMonitors(
 ): Promise<MattermostResumeResult> {
   const controllers = [...activeSleepControllers.values()];
   if (controllers.length === 0) {
-    return {
-      resumed: true,
-      reconnectedMs: 0,
-      channelsChecked: 0,
-      replayedEvents: 0,
-    };
+    throw new Error("No Mattermost monitor is available to resume");
   }
   let reconnectedMs = 0;
   let channelsChecked = 0;

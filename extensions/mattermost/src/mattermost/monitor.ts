@@ -32,13 +32,13 @@ import { createMattermostPostHandler } from "./monitor-posts.js";
 import { createMattermostReactionHandler } from "./monitor-reactions.js";
 import { createMattermostMonitorResources } from "./monitor-resources.js";
 import { registerMattermostMonitorSlashCommands } from "./monitor-slash.js";
-import { createMattermostSystemEventHandler } from "./monitor-system-events.js";
 import {
   createMattermostSleepController,
   registerMattermostSleepController,
   resumeMattermostMonitors,
   suspendMattermostMonitors,
 } from "./monitor-sleep.js";
+import { createMattermostSystemEventHandler } from "./monitor-system-events.js";
 import type { MattermostMonitorContext } from "./monitor-types.js";
 import { createMattermostConnectOnce, type MattermostEventPayload } from "./monitor-websocket.js";
 import { runWithReconnect } from "./reconnect.js";
@@ -377,12 +377,12 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
     nextSeq: () => sequence++,
     getBotUpdateAt: async () => (await fetchMattermostMe(client)).update_at ?? 0,
     onPosted: async (rawEvent) => {
-      sleepController.recordIncomingRawEvent(rawEvent);
       await ingress.receive(rawEvent);
+      sleepController.recordIncomingRawEvent(rawEvent);
     },
     onEdited: (post) => {
-      sleepController.recordEditedPost(post);
       groupHistory.edit(post);
+      sleepController.recordEditedPost(post);
     },
     onReaction: handleReactionEvent,
     onSystemEvent: handleSystemEvent,
