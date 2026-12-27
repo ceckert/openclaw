@@ -1433,7 +1433,6 @@ src/state/openclaw-agent-db-validation-schema.ts	1
 src/state/openclaw-agent-db-write.ts	1
 src/state/openclaw-agent-execution-owner.ts	6
 src/state/openclaw-agent-execution-transcript.worker.ts	2
-src/state/openclaw-agent-execution.worker.ts	1
 src/state/openclaw-agent-worker-store.ts	1
 src/state/openclaw-agent-write-admission.ts	8
 src/state/openclaw-state-db-open.ts	1
