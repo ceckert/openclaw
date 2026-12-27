@@ -386,17 +386,11 @@ export async function fetchMattermostPostReactions(
   postId: string,
 ): Promise<MattermostReaction[]> {
   const response = await client.request<unknown>(`/posts/${encodeURIComponent(postId)}/reactions`);
-  if (!Array.isArray(response)) {
-    return [];
+  const parsed = z.array(MattermostReactionSchema).safeParse(response);
+  if (!parsed.success) {
+    throw new Error("Unexpected Mattermost post reactions response.");
   }
-  const reactions: MattermostReaction[] = [];
-  for (const item of response) {
-    const parsed = MattermostReactionSchema.safeParse(item);
-    if (parsed.success) {
-      reactions.push(parsed.data);
-    }
-  }
-  return reactions;
+  return parsed.data;
 }
 
 export async function fetchMattermostUserChannels(
@@ -406,18 +400,10 @@ export async function fetchMattermostUserChannels(
   const response = await client.request<MattermostChannel[]>(
     `/users/${encodeURIComponent(userId)}/channels?per_page=200`,
   );
-  return Array.isArray(response) ? response : [];
-}
-
-export async function fetchMattermostTeamChannels(
-  client: MattermostClient,
-  userId: string,
-  teamId: string,
-): Promise<MattermostChannel[]> {
-  const response = await client.request<MattermostChannel[]>(
-    `/users/${encodeURIComponent(userId)}/teams/${encodeURIComponent(teamId)}/channels`,
-  );
-  return Array.isArray(response) ? response : [];
+  if (!Array.isArray(response)) {
+    throw new Error("Unexpected Mattermost user channels response.");
+  }
+  return response;
 }
 
 export async function fetchMattermostChannelByName(
