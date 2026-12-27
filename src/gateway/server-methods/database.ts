@@ -52,9 +52,7 @@ export function createDatabaseHandlers(
       }
       const shouldCheckpointWal = params.checkpointWal === true;
       await respondUnavailableOnThrow(respond, async () => {
-        const walCheckpointed = shouldCheckpointWal
-          ? Boolean(await deps.checkpointLocalSqliteWal())
-          : false;
+        const walCheckpointed = shouldCheckpointWal ? await deps.checkpointLocalSqliteWal() : false;
         await deps.suspendPostgresPool();
         const { advisoryLockReleased } = await deps.suspendAdvisoryLock();
         respond(
