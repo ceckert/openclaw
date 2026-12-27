@@ -71,16 +71,17 @@ const grownConfig = (config: OpenClawConfig, count = 400): OpenClawConfig => ({
     trustedProxies: Array.from({ length: count }, (_, index) => `192.0.2.${index}`),
   },
 });
-const verboseConfig = (): OpenClawConfig => ({
-  meta: { lastTouchedVersion: "2026.4.23" },
-  gateway: { mode: "local" },
-  channels: {
-    telegram: {
-      enabled: true,
-      allowFrom: Array.from({ length: 80 }, (_, index) => `telegram:${index}`),
+const verboseConfig = () =>
+  ({
+    meta: { lastTouchedVersion: "2026.4.23" },
+    gateway: { mode: "local" },
+    channels: {
+      telegram: {
+        enabled: true,
+        allowFrom: Array.from({ length: 80 }, (_, index) => `telegram:${index}`),
+      },
     },
-  },
-});
+  }) satisfies OpenClawConfig;
 
 describe("config observe recovery promotion", () => {
   it("keeps a newer last-known-good observation when a rolled-back write restores its baseline", async () => {
@@ -289,6 +290,15 @@ describe("last-known-good promotion after accepted writes", () => {
       if (truncated) {
         expect(entry?.lastKnownGood).toBeUndefined();
         expect(entry?.lastObservedSuspiciousSignature).toContain("inherited-config-anomaly");
+        const context = normalizeConfigIoDeps({ env, configPath, homedir: () => root });
+        expect(
+          (await captureConfigHealthBaselineForWrite(context, configPath, current))
+            ?.preserveBaseline,
+        ).toBe(true);
+        observeConfigSnapshotSync(context, current);
+        expect(
+          readConfigHealthStateFromStore(deps).entries?.[configPath]?.lastKnownGood,
+        ).toBeUndefined();
         await expectPromotion(io, current, false);
       } else {
         expect(entry?.lastKnownGood?.bytes).toBe(Buffer.byteLength(current.raw!));

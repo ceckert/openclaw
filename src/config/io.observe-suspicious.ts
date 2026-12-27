@@ -156,12 +156,13 @@ export function createConfigObservationCheck(
     gatewayMode: string | null;
     parsed: unknown;
     lastKnownGood?: ConfigObserveSuspiciousBaseline;
+    comparisonCopy?: ConfigObserveSuspiciousBaseline;
   },
 ) {
   function* inspect(): ConfigIoOperation<string[]> {
-    const baseline = params.lastKnownGood;
     const inherited =
       params.lastObservedSuspiciousSignature === createInheritedConfigAnomalySignature(params.hash);
+    const baseline = params.lastKnownGood ?? (inherited ? undefined : params.comparisonCopy);
     if (!baseline) {
       return inherited ? [inheritedAnomalyReason] : [];
     }
