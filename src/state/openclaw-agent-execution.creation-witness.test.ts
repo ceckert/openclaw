@@ -30,6 +30,7 @@ import {
   listOpenClawRegisteredAgentDatabases,
   openOpenClawAgentDatabase,
 } from "./openclaw-agent-db.js";
+import { AGENT_DATABASE_TARGET_CHANGED_BEFORE_CREATE_ERROR } from "./openclaw-agent-execution-contract.js";
 import {
   agentCreationWitnessTempDirs as tempDirs,
   createAgentCreationWitnessFixture as fixture,
@@ -490,7 +491,9 @@ it.each(["absent", "preexisting"] as const)(
     const later = creatorFor(options);
     await using _ = onExit(() => releaseAll(ordinary, creator, later));
     await expect(later.prepare(source())).rejects.toThrow(
-      ordinary ? /identity changed|captured creating reference/ : /changed before creating open/,
+      ordinary
+        ? /identity changed|captured creating reference/
+        : AGENT_DATABASE_TARGET_CHANGED_BEFORE_CREATE_ERROR,
     );
     expect(fs.readFileSync(options.path)).toHaveLength(0);
   },
@@ -935,7 +938,7 @@ it("reserves absent first birth and refuses a competitor introduced at the nativ
         }
       }),
     ),
-  ).rejects.toThrow(/changed before creating open/);
+  ).rejects.toThrow(AGENT_DATABASE_TARGET_CHANGED_BEFORE_CREATE_ERROR);
   expect(replaced).toBe(true);
   expect(fs.readFileSync(options.path)).toHaveLength(0);
 });
@@ -1040,7 +1043,7 @@ it("reconciles concurrent valid database creation during startup preparation wit
         prepareOpenClawAgentDatabaseExecution(witnessedOptions, () => {}, signal),
         signal,
       ),
-    ).rejects.toThrow(/changed before creating open/);
+    ).rejects.toThrow(AGENT_DATABASE_TARGET_CHANGED_BEFORE_CREATE_ERROR);
     expect(createdUnderWitness).toBe(true);
   } finally {
     witnessObserver.mockRestore();
