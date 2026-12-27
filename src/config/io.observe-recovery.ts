@@ -295,21 +295,20 @@ function* planSuspiciousConfigRead(
   if (!entry.lastKnownGood && !backupMissing) {
     baselineRaw = (yield createConfigBackupReadEffect(deps, rotatingBackupPath)) as string | null;
   }
-  const backupBaseline =
-    entry.lastKnownGood ??
-    (baselineRaw
-      ? createConfigHealthFingerprint({
-          raw: baselineRaw,
-          parsed: parseBackupConfigRaw(baselineRaw)?.parsed ?? {},
-          stat: null,
-        })
-      : undefined);
+  const backupBaseline = baselineRaw
+    ? createConfigHealthFingerprint({
+        raw: baselineRaw,
+        parsed: parseBackupConfigRaw(baselineRaw)?.parsed ?? {},
+        stat: null,
+      })
+    : undefined;
   const suspicious = (yield createConfigObservationCheck(deps, configPath, {
     ...current,
     valid: true,
     parsed,
     lastObservedSuspiciousSignature: entry.lastObservedSuspiciousSignature,
-    lastKnownGood: backupBaseline,
+    lastKnownGood: entry.lastKnownGood,
+    comparisonCopy: backupBaseline,
   })) as string[]; // SAFETY: Both recovery runners return the string array from the observation check.
   const suspiciousSignature = `${current.hash}:${suspicious.join(",")}`;
   if (

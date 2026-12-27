@@ -11,7 +11,10 @@ import {
 } from "./io.observe-recovery-effects.js";
 import { recoverConfigFromLastKnownGoodCore } from "./io.observe-recovery.js";
 import { createConfigHealthFingerprint, readConfigHealthEntry } from "./io.observe-state.js";
-import { createConfigObservationCheck } from "./io.observe-suspicious.js";
+import {
+  createConfigObservationCheck,
+  createInheritedConfigAnomalySignature,
+} from "./io.observe-suspicious.js";
 import { readConfigComparisonCopy } from "./io.observe.js";
 import { recoverConfigFromJsonRootSuffixWithContext } from "./io.recovery.js";
 import {
@@ -66,15 +69,22 @@ async function inspectConfigHealth({ deps }: ConfigIoContext, snapshot: ConfigFi
     ...current,
     parsed,
     valid,
-    lastKnownGood,
+    lastKnownGood: entry.lastKnownGood || copyPath === lastGoodPath ? lastKnownGood : undefined,
+    comparisonCopy: copy ?? undefined,
   }).async();
+  const inheritedWithoutBaseline =
+    !entry.lastKnownGood &&
+    copyPath !== lastGoodPath &&
+    entry.lastObservedSuspiciousSignature === createInheritedConfigAnomalySignature(current.hash);
   const notice =
     !exists ||
     !valid ||
     !suspicious.length ||
     (current.gatewayMode && copyPath === lastGoodPath && copy?.hash === current.hash)
       ? null
-      : `Your config ${current.bytes < before ? "shrank" : "changed"} from ${before} to ${current.bytes} bytes: ${configPath}.${copy ? ` Compare it with ${copyPath}.` : ""}`;
+      : inheritedWithoutBaseline
+        ? `Your config may still be truncated. Check ${configPath} against a known-good copy.`
+        : `Your config ${current.bytes < before ? "shrank" : "changed"} from ${before} to ${current.bytes} bytes: ${configPath}.${copy ? ` Compare it with ${copyPath}.` : ""}`;
   return { health, healthSnapshot, stat, current, lastGoodPath, suspicious, notice };
 }
 
