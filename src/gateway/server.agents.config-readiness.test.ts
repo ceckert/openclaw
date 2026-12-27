@@ -6,7 +6,11 @@ import { afterAll, assert, beforeAll, expect, it, onTestFinished, vi } from "vit
 import type { MockInstance } from "vitest";
 import { GatewayClientRequestError } from "../../packages/gateway-client/src/request-error.js";
 import { UI_RAIL_SHORTCUTS_PREFERENCE_KEY } from "../../packages/gateway-protocol/src/schema/ui-navigation-preferences.js";
-import { createDeferred, withinTest } from "../../test/helpers/promise.js";
+import {
+  awaitGateBeforeSettlement,
+  createDeferred,
+  withinTest,
+} from "../../test/helpers/promise.js";
 import { readRegisteredAgentDatabasePaths } from "../agents/agent-delete-databases.js";
 import { createEnteredGate, waitForGate } from "../agents/entered-gate.test-support.js";
 import { localStateOwnerFixtureEntrypoint } from "../cli/cli-entrypoint.test-support.js";
