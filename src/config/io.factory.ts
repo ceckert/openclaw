@@ -66,7 +66,8 @@ async function inspectConfigHealth({ deps }: ConfigIoContext, snapshot: ConfigFi
     ...current,
     parsed,
     valid,
-    lastKnownGood,
+    lastKnownGood: entry.lastKnownGood || copyPath === lastGoodPath ? lastKnownGood : undefined,
+    comparisonCopy: copy ?? undefined,
   }).async();
   const notice =
     !exists ||
