@@ -609,6 +609,7 @@ export async function executePreparedReplyRun(
       conversationToolPolicy: sessionCtx.ConversationToolPolicy,
       conversationId: sessionCtx.ChatId,
       messageThreadId: sessionCtx.MessageThreadId,
+      turnId: normalizeOptionalString(sessionCtx.TurnId) ?? normalizeOptionalString(ctx.TurnId),
       operatorProfileId: opts?.operatorAuthority?.profileId,
       groupId: resolveGroupSessionKey(sessionCtx)?.id,
       groupChannel:

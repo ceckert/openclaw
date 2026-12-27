@@ -69,6 +69,7 @@ export type McpLoopbackRequestContext = {
   agentId?: string;
   sessionId?: string;
   runId?: string;
+  turnId?: string;
   workspaceDir?: string;
   cwd?: string;
   modelProvider?: string;

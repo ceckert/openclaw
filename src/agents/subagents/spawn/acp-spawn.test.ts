@@ -1098,4 +1098,18 @@ describe("spawnAcpDirect", () => {
       }),
     );
   });
+
+  it("forwards turnId into gateway agent launch requests for ACP children", async () => {
+    hoisted.callGatewayMock.mockClear();
+    const result = await spawn(
+      {},
+      {
+        ...channelContext("mattermost", "user:mm-1", {}),
+        turnId: "mm-acp-root-1",
+      },
+    );
+    expectAcceptedSpawn(result);
+    const agentReq = gatewayRequests().find((entry) => entry.method === "agent");
+    expect(agentReq?.params).toMatchObject({ turnId: "mm-acp-root-1" });
+  });
 });

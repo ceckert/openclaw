@@ -292,6 +292,7 @@ export type MsgContext = Partial<CanonicalInboundText> & {
   GatewayRunToolBindings?: Readonly<Record<string, unknown>>;
   ApprovalReviewerDeviceId?: string;
   MessageThreadId?: string | number;
+  TurnId?: string;
   TransportThreadId?: string | number;
   NativeChannelId?: string;
   ConversationAvatar?: string;

@@ -343,6 +343,7 @@ export async function resolveGatewayScopedTools(
     conversationId: params.conversationId,
     chatType: params.chatType,
     runId: params.runId,
+    turnId: params.turnId,
     inboundEventKind: params.inboundEventKind,
     sourceReplyDeliveryMode,
     taskSuggestionDeliveryMode: params.taskSuggestionDeliveryMode,

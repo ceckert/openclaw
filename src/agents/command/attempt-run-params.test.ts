@@ -142,3 +142,25 @@ it.each([false, true])(
     ).toHaveProperty("preparedModelProfile", undefined);
   },
 );
+
+it("forwards canonical turnId independently from runId in command run params", () => {
+  const params = makeRunAgentAttemptParams({
+    cfg: {},
+    providerOverride: "anthropic",
+    modelOverride: "claude-sonnet-4-6",
+    agentDir: "/synthetic/agent",
+    sessionEntry: { sessionId: "mm-cmd", updatedAt: 1 },
+    sessionKey: "agent:main:mattermost:direct:user-1",
+    workspaceDir: "/synthetic/workspace",
+    runId: "cmd-run-uuid",
+    opts: { message: "hi", turnId: "mm-cmd-root-1" },
+  });
+  const common = buildCommonCommandRunParams(params, {
+    disableTools: false,
+    bootstrapPromptWarningSignaturesSeen: [],
+  });
+  expect(common).toMatchObject({
+    runId: "cmd-run-uuid",
+    turnId: "mm-cmd-root-1",
+  });
+});

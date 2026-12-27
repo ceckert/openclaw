@@ -39,6 +39,27 @@ it("projects originating capabilities without copying execution or session owner
   expect(context.requesterModel).toEqual({ provider: "custom", model: "resolved-model" });
 });
 
+it("forwards Mattermost canonical turnId independently from runId", () => {
+  const context = buildEmbeddedAttemptToolRunContext({
+    chatId: "mm-channel-1",
+    messageThreadId: undefined,
+    turnId: "mm-root-post-1",
+    runId: "run-uuid-1",
+    provider: "custom",
+    modelId: "alias",
+    model: { provider: "custom", id: "resolved-model" },
+  } as Parameters<typeof buildEmbeddedAttemptToolRunContext>[0] & {
+    turnId: string;
+    runId: string;
+  });
+
+  expect(context).toMatchObject({
+    nativeChannelId: "mm-channel-1",
+    turnId: "mm-root-post-1",
+  });
+  expect(context).not.toHaveProperty("runId");
+});
+
 it("carries runtime toolsAllow into coding tool construction", () => {
   const facts = {
     trigger: "manual" as const,

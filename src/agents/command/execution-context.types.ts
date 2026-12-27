@@ -54,7 +54,12 @@ export type AgentRunMessageContext = Pick<
 
 export type AgentRunChannelContext = Pick<
   QueuedAgentRunParams,
-  "messageProvider" | "chatType" | "channelContext" | "approvalReviewerDeviceId" | "messageThreadId"
+  | "messageProvider"
+  | "chatType"
+  | "channelContext"
+  | "approvalReviewerDeviceId"
+  | "messageThreadId"
+  | "turnId"
 > & {
   requesterOrigin?: RequesterOrigin;
   toolPolicyCeilingOrigin?: RequesterOrigin;

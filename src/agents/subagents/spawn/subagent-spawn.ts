@@ -371,6 +371,7 @@ export async function spawnSubagentDirect(
       runTimeoutSeconds,
       lightContext: params.lightContext === true,
       requesterOrigin,
+      turnId: ctx.turnId,
       currentMessagingTarget: ctx.currentMessagingTarget,
       currentChannelId: ctx.currentChannelId,
       currentMessageId: ctx.currentMessageId,

@@ -139,6 +139,7 @@ type SpawnAcpContext = SpawnRequesterConversationSource & {
   requesterAgentIdOverride?: string;
   agentChannel?: string;
   agentAccountId?: string;
+  turnId?: string;
   currentMessageId?: string | number;
   agentGroupId?: string;
   agentGroupSpace?: string | null;
@@ -606,6 +607,7 @@ export async function spawnAcpDirect(
           childIdem,
           runTimeoutSeconds,
           label: params.label,
+          turnId: ctx.turnId,
           attachments: gatewayAttachments,
           lineage: {
             enabled: isExecutionIdentityCollectionEnabled(cfg),

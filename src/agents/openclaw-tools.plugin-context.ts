@@ -1,3 +1,4 @@
+import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import { normalizeConversationReadInvocationOrigin } from "../channels/plugins/conversation-read-origin.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import {
@@ -25,6 +26,7 @@ export type OpenClawPluginToolOptions = Pick<
   | "agentSessionKey"
   | "runSessionKey"
   | "runId"
+  | "turnId"
   | "inputProvenance"
   | "assertInvocationCurrent"
   | "assertInputCommitAllowed"
@@ -95,6 +97,21 @@ export function sessionSandboxToolOptions(
     sandboxed: runtime.sandboxed,
     sandboxWorkspace: runtime.sandboxRequired ? undefined : workspace,
   };
+}
+
+function resolvePluginToolTurnId(options?: OpenClawPluginToolOptions): string | undefined {
+  const explicitTurnId = normalizeOptionalString(options?.turnId);
+  if (explicitTurnId) {
+    return explicitTurnId;
+  }
+  if (options?.agentChannel === "mattermost" && options.agentThreadId !== undefined) {
+    return normalizeOptionalString(
+      typeof options.agentThreadId === "number"
+        ? String(options.agentThreadId)
+        : options.agentThreadId,
+    );
+  }
+  return undefined;
 }
 
 export function resolveOpenClawPluginToolInputs(params: {
@@ -188,6 +205,7 @@ export function resolveOpenClawPluginToolInputs(params: {
       sessionKey,
       sessionId: options?.sessionId,
       runId: options?.runId,
+      turnId: resolvePluginToolTurnId(options),
       inputProvenance: options?.inputProvenance ?? options?.recordedInputProvenance,
       ...(forkSource
         ? {

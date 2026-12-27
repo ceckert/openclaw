@@ -20,6 +20,7 @@ export function buildCommandAttemptToolContext(
     conversationId: params.opts.requesterOrigin?.conversationId ?? params.runContext.chatId,
     messageThreadId:
       params.opts.requesterOrigin?.messageThreadId ?? params.opts.threadId ?? undefined,
+    ...(params.opts.turnId !== undefined ? { turnId: params.opts.turnId } : {}),
     chatType: params.opts.requesterOrigin?.chatType,
     messageChannel: params.messageChannel,
     messageProvider: params.opts.messageProvider ?? params.messageChannel,

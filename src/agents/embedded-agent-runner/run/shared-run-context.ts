@@ -24,6 +24,7 @@ export function projectEmbeddedMessageContext(
     currentMessageId: run.currentMessageId,
     currentInboundAudio: run.currentInboundAudio,
     replyToMode: run.replyToMode,
+    ...(run.turnId !== undefined ? { turnId: run.turnId } : {}),
   };
 }
 

@@ -149,6 +149,7 @@ const FINALIZED_CONTEXT_SCOPE_FIELDS = [
   "OriginatingTo",
   "ReplyDeliveryTo",
   "MessageThreadId",
+  "TurnId",
   "NativeChannelId",
   "ThreadParentId",
   "InboundEventKind",

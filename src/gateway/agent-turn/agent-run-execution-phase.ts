@@ -504,6 +504,7 @@ async function executeAgentRun(
                   : undefined,
                 accountId: params.delivery.resolvedAccountId,
                 threadId: prepared.resolvedThreadId,
+                ...(params.request.turnId ? { turnId: params.request.turnId } : {}),
                 runContext,
                 clientCaps,
                 gatewayUiCommandTarget,

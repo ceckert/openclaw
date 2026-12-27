@@ -180,6 +180,7 @@ export function buildCliMcpGrantContext(params: {
   const currentChannelId = normalizeOptionalString(params.run.currentChannelId);
   const currentMessagingTarget = normalizeOptionalString(params.run.currentMessagingTarget);
   const nativeChannelId = normalizeOptionalString(params.run.chatId);
+  const turnId = normalizeOptionalString(params.run.turnId);
   const grantedToolsAllow = params.run.cliToolAvailability?.openClaw;
   const delegationCapability = readCliMcpDelegationCapability(params.run);
   const factoryInputProvenance =
@@ -234,6 +235,7 @@ export function buildCliMcpGrantContext(params: {
       ? { sessionProjectMoveEligible: true }
       : {}),
     runId: normalizeOptionalString(params.run.runId),
+    ...(turnId ? { turnId } : {}),
     workspaceDir: params.run.workspaceDir,
     ...(normalizeOptionalString(params.run.cwd) ? { cwd: params.run.cwd?.trim() } : {}),
     ...(params.run.toolOverrides?.webSearch === false ? { webSearchDisabled: true as const } : {}),

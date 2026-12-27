@@ -50,6 +50,7 @@ export function buildCommonCommandRunParams(
     timeoutMs: params.timeoutMs,
     runTimeoutOverrideMs: params.runTimeoutOverrideMs,
     runId: params.runId,
+    ...(params.opts.turnId !== undefined ? { turnId: params.opts.turnId } : {}),
     lifecycleGeneration: params.lifecycleGeneration,
     onExecutionPhase: (info) => {
       params.observeMeteredPhase?.(info.phase);

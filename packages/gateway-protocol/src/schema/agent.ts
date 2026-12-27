@@ -262,6 +262,7 @@ export const AgentParamsSchema = closedObject({
   accountId: Type.Optional(Type.String()),
   replyAccountId: Type.Optional(Type.String()),
   threadId: Type.Optional(Type.String()),
+  turnId: Type.Optional(NonEmptyString),
   groupId: Type.Optional(Type.String()),
   groupChannel: Type.Optional(Type.String()),
   groupSpace: Type.Optional(Type.String()),

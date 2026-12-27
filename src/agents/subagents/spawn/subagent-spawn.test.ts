@@ -837,4 +837,45 @@ describe("spawnSubagentDirect seam flow", () => {
     expect(hoisted.callGatewayMock).not.toHaveBeenCalled();
     expect(hoisted.emitSessionLifecycleEventMock).not.toHaveBeenCalled();
   });
+
+  it("forwards turnId into gateway agent launch requests for DM replyToMode=off and collector spawns", async () => {
+    hoisted.callGatewayMock.mockClear();
+    const dmResult = await spawn(
+      { task: "subagent DM turn" },
+      {
+        agentSessionKey: "agent:main:mattermost:direct:user-1",
+        agentChannel: "mattermost",
+        turnId: "mm-dm-root-1",
+      },
+    );
+    expect(dmResult.status).toBe("accepted");
+    expect(hoisted.callGatewayMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: "agent",
+        params: expect.objectContaining({
+          turnId: "mm-dm-root-1",
+        }),
+      }),
+    );
+
+    hoisted.callGatewayMock.mockClear();
+    const collectResult = await spawn(
+      { task: "collector child turn", collect: true },
+      {
+        ...collectorContext,
+        agentChannel: "mattermost",
+        turnId: "mm-collect-root-2",
+      },
+    );
+    expect(collectResult.status).toBe("accepted");
+    expect(hoisted.callGatewayMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: "agent",
+        params: expect.objectContaining({
+          swarmCollector: true,
+          turnId: "mm-collect-root-2",
+        }),
+      }),
+    );
+  });
 });

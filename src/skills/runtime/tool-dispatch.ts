@@ -47,6 +47,7 @@ type SkillDispatchMessageContext = {
   to?: string;
   nativeChannelId?: string;
   messageThreadId?: string | number;
+  turnId?: string;
   memberRoleIds?: string[];
 };
 
@@ -166,6 +167,7 @@ export async function resolveSkillDispatchTools(params: {
     agentAccountId: params.message.accountId,
     agentTo: params.message.originatingTo ?? params.message.to,
     agentThreadId: params.message.messageThreadId,
+    turnId: params.message.turnId,
     nativeChannelId: params.message.nativeChannelId,
     agentGroupId: params.requesterOrigin?.groupId ?? undefined,
     agentGroupChannel: params.requesterOrigin?.groupChannel ?? undefined,

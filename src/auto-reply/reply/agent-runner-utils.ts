@@ -269,6 +269,7 @@ function buildEmbeddedContextFromTemplate(params: {
   hasRepliedRef: { value: boolean } | undefined;
 }) {
   const sessionCtx = applyReplyRouteToTemplate(params);
+  const turnId = params.run.turnId ?? normalizeOptionalString(sessionCtx.TurnId);
   return {
     sessionId: params.run.sessionId,
     sessionKey: params.run.sessionKey,
@@ -283,6 +284,7 @@ function buildEmbeddedContextFromTemplate(params: {
     conversationRoutePeerId: params.run.conversationRoutePeerId,
     messageTo: sessionCtx.OriginatingTo ?? sessionCtx.To,
     messageThreadId: sessionCtx.MessageThreadId,
+    ...(turnId !== undefined ? { turnId } : {}),
     chatId:
       normalizeOptionalString(sessionCtx.NativeChannelId) ??
       normalizeOptionalString(sessionCtx.ChatId),

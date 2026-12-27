@@ -323,6 +323,7 @@ export async function handleInlineActions(
           to: ctx.To,
           nativeChannelId: ctx.NativeChannelId,
           messageThreadId: ctx.MessageThreadId,
+          turnId: ctx.TurnId,
           memberRoleIds: ctx.MemberRoleIds,
         },
         cfg,

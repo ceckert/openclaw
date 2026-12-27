@@ -61,6 +61,7 @@ export type SpawnSubagentContext = SpawnedToolContext &
     sandboxed?: boolean;
     agentChannel?: string;
     agentAccountId?: string;
+    turnId?: string;
     currentMessageId?: string | number;
     requesterAgentIdOverride?: string;
     requesterRunId?: string;

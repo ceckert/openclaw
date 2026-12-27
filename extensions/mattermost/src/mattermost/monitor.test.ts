@@ -1,5 +1,6 @@
 import "./monitor-helpers.test-support.js";
 import "./monitor-onchar.test-support.js";
+import { buildChannelInboundEventContext } from "openclaw/plugin-sdk/channel-inbound";
 import { createPluginRuntimeMock } from "openclaw/plugin-sdk/channel-test-helpers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setMattermostRuntime } from "../runtime.js";
@@ -16,6 +17,7 @@ import {
   resolveMattermostThreadSessionContext,
   shouldUpdateMattermostDraftToolProgress,
 } from "./monitor-context.js";
+import { planMattermostEventRoute } from "./monitor-event-plan.js";
 
 describe("Mattermost monitor context", () => {
   it.each([
@@ -212,4 +214,108 @@ describe("mattermost monitor authz", () => {
       }),
     ).toMatchObject(result);
   });
+});
+
+describe("mattermost rootPostId TurnId wiring", () => {
+  beforeEach(() => setMattermostRuntime(createPluginRuntimeMock()));
+
+  it.each([
+    {
+      name: "top-level DM with replyToMode=off uses postId as TurnId while keeping MessageThreadId unset",
+      channelType: "D",
+      replyToMode: "off" as const,
+      postId: "post-dm-root-1",
+      threadRootId: undefined,
+      expectedTurnId: "post-dm-root-1",
+      expectedThreadId: undefined,
+    },
+    {
+      name: "threaded reply in channel uses threadRootId as TurnId",
+      channelType: "O",
+      replyToMode: "all" as const,
+      postId: "post-reply-2",
+      threadRootId: "post-root-1",
+      expectedTurnId: "post-root-1",
+      expectedThreadId: "post-root-1",
+    },
+    {
+      name: "top-level channel post with replyToMode=off uses postId as TurnId",
+      channelType: "O",
+      replyToMode: "off" as const,
+      postId: "post-chan-root-1",
+      threadRootId: undefined,
+      expectedTurnId: "post-chan-root-1",
+      expectedThreadId: undefined,
+    },
+  ])(
+    "$name",
+    async ({
+      channelType,
+      replyToMode,
+      postId,
+      threadRootId,
+      expectedTurnId,
+      expectedThreadId,
+    }) => {
+      const cfg = {
+        channels: {
+          mattermost: {
+            botToken: "bot-token",
+            baseUrl: "https://chat.example.com",
+            replyToMode,
+            replyToModeByChatType: {
+              direct: replyToMode,
+              group: replyToMode,
+              channel: replyToMode,
+            },
+          },
+        },
+      };
+      const core = {
+        channel: {
+          inbound: { buildContext: buildChannelInboundEventContext },
+          routing: {
+            resolveAgentRoute: () => ({
+              agentId: "main",
+              accountId: "default",
+              sessionKey: "agent:main:mattermost:channel:chan-1",
+              dmScope: "per-channel-peer",
+            }),
+          },
+        },
+      } as unknown as Parameters<typeof planMattermostEventRoute>[0]["core"];
+      const resolvedAccount = resolveMattermostAccount({ cfg, accountId: "default" });
+      const accessDecision = await resolveMattermostMonitorInboundAccess({
+        account: resolvedAccount,
+        cfg,
+        senderId: "user-1",
+        senderName: "User One",
+        channelId: "chan-1",
+        kind: channelType === "D" ? "direct" : "channel",
+        groupPolicy: "open",
+        readStoreAllowFrom: async () => [],
+        allowTextCommands: false,
+        hasControlCommand: false,
+      });
+      const plan = planMattermostEventRoute(
+        { core, cfg, account: resolvedAccount },
+        {
+          channelId: "chan-1",
+          senderId: "user-1",
+          postId,
+          threadRootId,
+          channelType,
+        },
+      );
+      const built = await plan.buildContext({
+        channelIngress: accessDecision,
+        messageId: postId,
+        sender: { name: "User One" },
+        message: { rawBody: "hello" },
+        commandAuthorized: false,
+      });
+      expect(built.TurnId).toBe(expectedTurnId);
+      expect(built.MessageThreadId).toBe(expectedThreadId);
+    },
+  );
 });

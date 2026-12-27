@@ -861,3 +861,15 @@ describe("detached CLI transcript ownership", () => {
     },
   );
 });
+
+it("forwards turnId from embedded params to runCliAgent", async () => {
+  await runDispatch({
+    runId: "cli-dispatch-run-1",
+    turnId: "mm-cli-root-1",
+  });
+  expect(runCliAgent).toHaveBeenCalledOnce();
+  expect(runCliAgent.mock.calls[0]?.[0]).toMatchObject({
+    runId: "cli-dispatch-run-1",
+    turnId: "mm-cli-root-1",
+  });
+});

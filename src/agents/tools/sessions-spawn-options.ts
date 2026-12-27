@@ -22,6 +22,7 @@ export type SessionsSpawnToolOptions = {
   agentAccountId?: string;
   agentTo?: string;
   agentThreadId?: string | number;
+  turnId?: string;
   currentMessagingTarget?: string;
   currentChannelId?: string;
   currentThreadTs?: string;

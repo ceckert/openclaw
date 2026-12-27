@@ -1,5 +1,6 @@
 import type { BuildChannelInboundEventContextParams } from "openclaw/plugin-sdk/channel-inbound";
 import type { ResolvedChannelMessageIngress } from "openclaw/plugin-sdk/channel-ingress-runtime";
+import { normalizeOptionalString } from "openclaw/plugin-sdk/string-coerce-runtime";
 import { resolveMattermostReplyToMode } from "./accounts.js";
 import type { MattermostChannel } from "./client.js";
 import { resolveMattermostTrustedChatKind, type MattermostCommandTurn } from "./monitor-auth.js";
@@ -46,6 +47,8 @@ export function planMattermostEventRoute(
     threadSessionScope: monitor.account.config.threadSessionScope,
     threadRootId: params.threadRootId,
   });
+  const rootPostId =
+    normalizeOptionalString(params.threadRootId) ?? normalizeOptionalString(params.postId);
   const to = kind === "direct" ? `user:${params.senderId}` : `channel:${params.channelId}`;
   const from =
     kind === "direct"
@@ -64,6 +67,7 @@ export function planMattermostEventRoute(
     roomLabel,
     route,
     thread,
+    rootPostId,
     to,
     from,
     turn: (messageId: string): MattermostCommandTurn => ({
@@ -113,6 +117,7 @@ export function planMattermostEventRoute(
           to,
           replyToId: thread.effectiveReplyToId,
           messageThreadId: thread.effectiveReplyToId,
+          ...(rootPostId ? { turnId: rootPostId } : {}),
         },
         message: turn.message,
         access: { commands: { authorized: turn.commandAuthorized } },

@@ -266,6 +266,7 @@ export function buildReplyRunStateParams(run: FollowupRun["run"]) {
     operatorProfileId: run.operatorProfileId,
     conversationId: run.conversationId,
     ...(run.messageThreadId !== undefined ? { messageThreadId: run.messageThreadId } : {}),
+    ...(run.turnId !== undefined ? { turnId: run.turnId } : {}),
     channelContext: run.channelContext,
     approvalReviewerDeviceId: run.approvalReviewerDeviceId,
     terminalReplyExpectation: resolveEffectiveRunTerminalReplyExpectation(run),

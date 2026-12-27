@@ -35,3 +35,15 @@ it.each(["id", "name", "username", "e164", "allowed"] as const)(
     expect(policy?.deny?.includes("exec") ?? false).toBe(selector !== "allowed");
   },
 );
+
+it("forwards opts.turnId onto command attempt tool context", () => {
+  const context = buildCommandAttemptToolContext({
+    cfg: {},
+    opts: { message: "mm turn", turnId: "mm-root-post-9" },
+    messageChannel: "mattermost",
+    runContext: {},
+    sessionEntry: undefined,
+    spawnedBy: undefined,
+  });
+  expect(context).toMatchObject({ turnId: "mm-root-post-9" });
+});

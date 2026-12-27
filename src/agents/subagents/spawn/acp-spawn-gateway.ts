@@ -20,6 +20,7 @@ export async function launchAcpChildThroughGateway(params: {
   runTimeoutSeconds: number;
   sessionKey: string;
   task: string;
+  turnId?: string;
 }) {
   const promptedAt = Date.now();
   const response = await callSubagentGateway(
@@ -40,6 +41,7 @@ export async function launchAcpChildThroughGateway(params: {
           acpTurnSource: "manual_spawn",
           timeout: params.runTimeoutSeconds,
           label: params.label || undefined,
+          ...(params.turnId ? { turnId: params.turnId } : {}),
           ...(params.attachments ? { attachments: params.attachments } : {}),
         },
         timeoutMs: 10_000,

@@ -84,6 +84,7 @@ export type AgentCommandOpts = {
   replyChannel?: string;
   replyAccountId?: string;
   threadId?: string | number;
+  turnId?: string;
   messageChannel?: string;
   messageProvider?: string;
   channel?: string;

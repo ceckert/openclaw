@@ -274,3 +274,49 @@ it.each(["allowed", "run-close", "plugin-close"] as const)(
     expect(effect).toHaveBeenCalledTimes(mode === "allowed" ? 1 : 0);
   },
 );
+
+it("preserves turnId distinct from runId on V1 and V2 plugin tool contexts", () => {
+  expectTypeOf<OpenClawPluginToolContext["turnId"]>().toEqualTypeOf<string | undefined>();
+  expectTypeOf<OpenClawPluginToolContext<2>["turnId"]>().toEqualTypeOf<string | undefined>();
+
+  const v1 = register(
+    (ctx) => {
+      expect(ctx.turnId).toBe("mm-root-post-1");
+      expect(ctx.runId).toBe("run-uuid-1");
+      expect(ctx.turnId).not.toBe(ctx.runId);
+      return probe(() => {});
+    },
+    {
+      context: {
+        runId: "run-uuid-1",
+        turnId: "mm-root-post-1",
+      },
+    },
+  );
+  expect(v1.context.turnId).toBe("mm-root-post-1");
+  expect(v1.tool(false).name).toBe("probe");
+
+  const v2 = register(
+    {
+      contextVersion: 2,
+      create: (ctx) => {
+        expect(ctx.turnId).toBe("mm-root-post-2");
+        expect(ctx.runId).toBe("run-uuid-2");
+        expect(ctx.turnId).not.toBe(ctx.runId);
+        return probe(
+          () => {},
+          () => ctx.assertInvocationCurrent(),
+        );
+      },
+    },
+    {
+      context: {
+        runId: "run-uuid-2",
+        turnId: "mm-root-post-2",
+      },
+      assertInvocationCurrent: () => {},
+    },
+  );
+  expect(v2.context.turnId).toBe("mm-root-post-2");
+  expect(v2.tool(false).name).toBe("probe");
+});

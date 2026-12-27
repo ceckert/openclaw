@@ -2,6 +2,7 @@ import { assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { awaitGateBeforeSettlement, createDeferred } from "../../../test/helpers/promise.js";
 import { observeCandidateGoalUsage } from "../../agents/embedded-agent-runner/run-entry-goal-usage.js";
 import { buildEmbeddedAttemptToolRunContext } from "../../agents/embedded-agent-runner/run/attempt-tool-run-context.js";
+import { resolveOpenClawPluginToolInputs } from "../../agents/openclaw-tools.plugin-context.js";
 import { createAgentRunRestartAbortError } from "../../agents/run-termination.js";
 import { withSystemEventOwner } from "../../infra/system-event-ownership.js";
 import { enqueueSystemEvent } from "../../infra/system-events.js";
@@ -836,5 +837,55 @@ describe("executeFollowupTurn lifecycle", () => {
     releaseSlowTask();
     await expect(drain).rejects.toBe(failure);
     expect(order).toEqual(["slow-finished"]);
+  });
+
+  it("threads Mattermost rootPostId as turnId distinct from runId into plugin tool context", async () => {
+    const turn = createTurn();
+    turn.queued.originatingChannel = "mattermost";
+    turn.queued.originatingChatType = "direct";
+    turn.queued.originatingChatId = "mm-dm-channel-26";
+    turn.queued.originatingTo = "user:mm-user-1";
+    turn.queued.originatingThreadId = undefined;
+    turn.queued.run.turnId = "mm-root-post-1";
+    const { sessionCtx } = await executeTestTurn({ turn });
+    const plugin = createChannelTestPluginBase({ id: "mattermost" });
+    const registry = createTestRegistry([{ pluginId: "mattermost", plugin, source: "test" }]);
+    const embedded = withPluginRuntimeRegistryScope(registry, () =>
+      buildEmbeddedRunContext({ run: turn.queued.run, sessionCtx, hasRepliedRef: undefined }),
+    );
+    const attemptRunContext = buildEmbeddedAttemptToolRunContext(embedded);
+    const { context: pluginToolContext } = resolveOpenClawPluginToolInputs({
+      options: {
+        ...attemptRunContext,
+        agentChannel: "mattermost",
+        agentThreadId: attemptRunContext.messageThreadId,
+        runId: "per-run-uuid-999",
+      },
+    });
+    expect(pluginToolContext.turnId).toBe("mm-root-post-1");
+    expect(pluginToolContext.runId).toBe("per-run-uuid-999");
+    expect(pluginToolContext.turnId).not.toBe(pluginToolContext.runId);
+    expect(pluginToolContext.deliveryContext?.threadId).toBeUndefined();
+  });
+
+  it("falls back to Mattermost agentThreadId as turnId when explicit turnId is absent, without leaking non-Mattermost threadIds", () => {
+    const mmSubagent = resolveOpenClawPluginToolInputs({
+      options: {
+        agentChannel: "mattermost",
+        agentThreadId: "mm-root-post-subagent",
+        runId: "subagent-run-1",
+      },
+    });
+    expect(mmSubagent.context.turnId).toBe("mm-root-post-subagent");
+    expect(mmSubagent.context.runId).toBe("subagent-run-1");
+
+    const telegramTurn = resolveOpenClawPluginToolInputs({
+      options: {
+        agentChannel: "telegram",
+        agentThreadId: 42,
+        runId: "telegram-run-1",
+      },
+    });
+    expect(telegramTurn.context.turnId).toBeUndefined();
   });
 });

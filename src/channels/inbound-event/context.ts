@@ -1,4 +1,5 @@
 import { isPromiseLike } from "@openclaw/normalization-core/promise-like";
+import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import {
   commandTurnKindToSource,
   createCommandTurnContext,
@@ -469,6 +470,7 @@ function buildChannelInboundEventContextValue(
     ConversationToolPolicy: params.access?.toolPolicy,
     CommandTurn: commandTurn,
     MessageThreadId: params.reply.messageThreadId ?? params.conversation.threadId,
+    TurnId: normalizeOptionalString(params.reply.turnId),
     NativeChannelId: params.reply.nativeChannelId ?? params.conversation.nativeChannelId,
     ConversationAvatar: params.conversation.avatar,
     ChannelContext: params.channelContext,

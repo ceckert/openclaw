@@ -23,6 +23,7 @@ type AttemptToolRunFacts = Pick<
   | "agentAccountId"
   | "messageTo"
   | "messageThreadId"
+  | "turnId"
   | "chatId"
   | "messageActionTurnCapability"
   | "groupId"
@@ -97,6 +98,7 @@ export function buildEmbeddedAttemptToolRunContext(
     agentAccountId: params.agentAccountId,
     messageTo: params.messageTo,
     messageThreadId: params.messageThreadId,
+    ...(params.turnId !== undefined ? { turnId: params.turnId } : {}),
     nativeChannelId: params.chatId,
     messageActionTurnCapability: params.messageActionTurnCapability,
     groupId: params.groupId,

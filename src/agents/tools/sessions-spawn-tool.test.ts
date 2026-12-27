@@ -1155,4 +1155,31 @@ describe("sessions_spawn tool", () => {
     const result = await tool.execute("owned-visible", { task: "inspect", visible: true });
     expect(result.details).toMatchObject({ status: "accepted", owner });
   });
+
+  it("forwards turnId across subagent and ACP spawns even when threadId is unset", async () => {
+    registerAcpBackendForTest();
+    const spawnTool = makeTool({
+      agentSessionKey: "agent:main:mattermost:direct:user-1",
+      agentChannel: "mattermost",
+      agentThreadId: undefined,
+      turnId: "mm-dm-root-post-1",
+    });
+
+    await spawnTool.execute("mm-subagent", { task: "summarize thread" });
+    expect(hoisted.spawnSubagentDirectMock).toHaveBeenCalledWith(
+      expect.objectContaining({ task: "summarize thread" }),
+      expect.objectContaining({ turnId: "mm-dm-root-post-1" }),
+    );
+
+    const acpRes = await spawnTool.execute("mm-acp", {
+      task: "inspect repo",
+      runtime: "acp",
+      agentId: "codex",
+    });
+    expect(acpRes.details).toMatchObject({ status: "accepted" });
+    expect(hoisted.spawnAcpDirectMock).toHaveBeenCalledWith(
+      expect.objectContaining({ task: "inspect repo" }),
+      expect.objectContaining({ turnId: "mm-dm-root-post-1" }),
+    );
+  });
 });

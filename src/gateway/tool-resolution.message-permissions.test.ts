@@ -133,3 +133,55 @@ it.each([
     });
   },
 );
+
+it("threads turnId distinct from runId through loopback MCP and skill dispatch into plugin tool inputs", async () => {
+  const cfg: OpenClawConfig = {
+    session: { store: path.join(dirs.make(), "sessions.json") },
+  };
+  setRuntimeConfigSnapshot(cfg);
+  setActivePluginRegistry(createTestRegistry());
+  const inputs = vi.spyOn(pluginContext, "resolveOpenClawPluginToolInputs");
+  const workspaceDir = dirs.make();
+
+  await resolveMcpLoopbackScopedTools({
+    cfg,
+    context: {
+      sessionKey: "agent:main:mattermost:direct:user-1",
+      sessionId: "existing",
+      runId: "loopback-run-1",
+      turnId: "mm-loopback-root-1",
+      messageProvider: "mattermost",
+      workspaceDir,
+      senderIsOwner: true,
+    },
+  });
+  expect(inputs.mock.results.at(-1)?.value).toMatchObject({
+    context: { runId: "loopback-run-1", turnId: "mm-loopback-root-1" },
+  });
+
+  await resolveSkillDispatchTools({
+    message: { surface: "mattermost", turnId: "mm-skill-root-2" },
+    cfg,
+    agentId: "main",
+    sessionKey: "agent:main:mattermost:direct:user-1",
+    workspaceDir,
+    provider: "openai",
+    model: "synthetic",
+    senderIsOwner: true,
+  });
+  expect(inputs.mock.results.at(-1)?.value).toMatchObject({
+    context: { turnId: "mm-skill-root-2" },
+  });
+
+  await resolveSkillDispatchTools({
+    message: { surface: "telegram", messageThreadId: 42 },
+    cfg,
+    agentId: "main",
+    sessionKey: "agent:main:telegram:group:room-1:topic:42",
+    workspaceDir,
+    provider: "openai",
+    model: "synthetic",
+    senderIsOwner: true,
+  });
+  expect(inputs.mock.results.at(-1)?.value?.context.turnId).toBeUndefined();
+});

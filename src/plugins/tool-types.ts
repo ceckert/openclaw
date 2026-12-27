@@ -60,6 +60,7 @@ type OpenClawPluginToolContextBase = {
   approvalReviewerDeviceIds?: readonly string[];
   sessionId?: string;
   runId?: string;
+  turnId?: string;
   inputProvenance?: InputProvenance;
   backgroundRun?: { sourceSessionKey: string; ownerPluginId?: string };
   toolBindings?: Readonly<Record<string, unknown>>;

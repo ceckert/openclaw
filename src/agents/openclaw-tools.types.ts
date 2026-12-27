@@ -52,6 +52,7 @@ export type OpenClawSharedToolsOptions = {
   sessionId?: string;
   oneShotCliRun?: boolean;
   runId?: string;
+  turnId?: string;
   computerTransport?: import("./tools/computer-tool.js").ComputerToolTransport | null;
   cwd?: string;
   spawnWorkspaceDir?: string;

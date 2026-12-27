@@ -23,6 +23,11 @@ describe("AgentParamsSchema", () => {
       idempotencyKey: "recovery-1",
     });
   });
+
+  it("accepts optional non-empty turnId and rejects empty turnId", () => {
+    accepts(S.AgentParamsSchema, { ...request, turnId: "mm-root-post-1" });
+    rejects(S.AgentParamsSchema, { ...request, turnId: "" });
+  });
 });
 
 describe("MessageActionParamsSchema", () => {

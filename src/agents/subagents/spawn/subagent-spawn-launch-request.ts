@@ -31,6 +31,7 @@ export function buildSubagentLaunchRequest(params: {
   runTimeoutSeconds: number;
   lightContext: boolean;
   requesterOrigin?: DeliveryContext;
+  turnId?: string;
   currentMessagingTarget?: string;
   currentChannelId?: string;
   currentMessageId?: string | number;
@@ -68,6 +69,7 @@ export function buildSubagentLaunchRequest(params: {
               ? stringifyRouteThreadId(params.childSessionOrigin.threadId)
               : undefined,
         }),
+    ...(params.turnId ? { turnId: params.turnId } : {}),
     idempotencyKey: params.childIdem,
     deliver: params.completionMode === "thread-direct",
     lane: AGENT_LANE_SUBAGENT,

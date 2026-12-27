@@ -114,6 +114,7 @@ export type ReplyPlanFacts = {
   replyToId?: string;
   replyToIdFull?: string;
   messageThreadId?: string | number;
+  turnId?: string;
   threadParentId?: string;
   sourceReplyDeliveryMode?: "thread" | "reply" | "channel" | "direct" | "none";
 };
