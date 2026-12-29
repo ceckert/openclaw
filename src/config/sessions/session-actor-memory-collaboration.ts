@@ -73,12 +73,13 @@ export function mutateSessionActorMemoryCollaboration(
   }
   if (
     command.type === "session.collaboration.add" ||
+    command.type === "session.collaboration.set-access" ||
     command.type === "session.collaboration.remove"
   ) {
     const expectedEntry =
-      command.type === "session.collaboration.add"
-        ? command.input.params.expectedEntry
-        : command.input.expectedEntry;
+      command.type === "session.collaboration.remove"
+        ? command.input.expectedEntry
+        : command.input.params.expectedEntry;
     if (
       expectedEntry &&
       (!entry ||
@@ -150,20 +151,6 @@ export function mutateSessionActorMemoryCollaboration(
         throw new Error("session changed before sharing mutation");
       }
       const { params } = command.input;
-      if (
-        params.expectedEntry &&
-        !isDeepStrictEqual(
-          {
-            sessionId: entry.sessionId,
-            createdActor: entry.createdActor,
-            visibility: entry.visibility,
-            incognito: entry.incognito,
-          },
-          params.expectedEntry,
-        )
-      ) {
-        throw new Error("session ownership changed before sharing mutation");
-      }
       const identityId = toUSVString(params.identityId.trim());
       const member = state.hot.members.find((row) => row.identityId === identityId);
       if (!member) {

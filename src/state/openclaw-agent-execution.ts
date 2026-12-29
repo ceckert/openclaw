@@ -26,10 +26,11 @@ import {
   resolveOpenClawAgentSqlitePath,
 } from "./openclaw-agent-db.paths.js";
 import type { AgentDatabaseRequestExecutionSource } from "./openclaw-agent-execution-admission-contract.js";
-import type {
-  AgentDatabaseExecutionFileIdentity,
-  AgentDatabaseExecutionState,
-  OpenClawAgentDatabaseExecution,
+import {
+  AGENT_DATABASE_TARGET_CHANGED_BEFORE_CREATE_ERROR,
+  type AgentDatabaseExecutionFileIdentity,
+  type AgentDatabaseExecutionState,
+  type OpenClawAgentDatabaseExecution,
 } from "./openclaw-agent-execution-contract.js";
 import { createAgentDatabaseExecution } from "./openclaw-agent-execution-owner.js";
 import {
@@ -87,9 +88,6 @@ export async function captureAgentDeletionDatabaseExecution(
   }
   return captureOpenClawAgentDatabaseExecutionAsync(options);
 }
-
-const AGENT_DATABASE_TARGET_CHANGED_BEFORE_CREATE_ERROR =
-  "Agent database target changed before creating open";
 
 export async function prepareOpenClawAgentDatabaseIdentity(
   options: OpenClawAgentDatabaseOptions,

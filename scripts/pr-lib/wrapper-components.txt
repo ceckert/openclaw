@@ -545,6 +545,7 @@ src/config/sessions/session-actor-executor.ts
 src/config/sessions/session-actor-sqlite.ts
 src/config/sessions/session-actor-transaction.ts
 src/infra/sqlite-database-write-receipts.ts
+src/sessions/session-agent-work-admission-error.ts
 src/sessions/session-controller.watchdog-error.ts
 src/talk/client-voice-session-lifecycle.ts
 src/talk/client-voice-session-source.ts
@@ -876,6 +877,7 @@ src/config/sessions/session-collaboration-scope.ts
 src/config/sessions/cli-session-binding.ts
 src/config/sessions/session-row-facts.types.ts
 src/config/sessions/session-skill-snapshot-intern.ts
+src/state/agent-database-startup-deletion.ts
 src/state/artifact-preserving-state-reads.ts
 src/state/incognito-session-error.ts
 src/config/sessions/session-model-context-entry.ts
@@ -996,6 +998,7 @@ src/config/zod-schema.telemetry.ts
 src/config/zod-schema.ts
 src/config/zod-schema.tts-auto.ts
 src/cron/automation-result.ts
+src/cron/migration-scope.ts
 src/cron/persisted-validators.generated.js
 src/cron/completion-status.ts
 src/cron/execution-error-constants.ts
@@ -1003,6 +1006,8 @@ src/cron/expression.ts
 src/cron/run-diagnostics-normalize.ts
 src/cron/run-history-detail.ts
 src/cron/scratch-contract.ts
+src/cron/store/migration-legacy.ts
+src/cron/store/migration-persistence.ts
 src/daemon/arg-split.ts
 src/daemon/constants.ts
 src/daemon/paths.ts
@@ -1737,6 +1742,9 @@ src/plugin-state/plugin-state-error.ts
 src/plugin-state/plugin-state-operation-epochs.ts
 src/plugin-state/plugin-state-operation-error.ts
 src/plugin-state/plugin-state-store.kernel.ts
+src/plugin-state/plugin-state-store.retention.ts
+src/plugin-state/plugin-state-store.types.ts
+src/plugin-state/plugin-state-store.validation.ts
 src/plugin-state/plugin-state-worker-contract.ts
 src/plugins/activation-planner.ts
 src/plugins/activation-source-config.ts
@@ -2103,6 +2111,7 @@ src/process/spawn-broker/context-state.ts
 src/process/spawn-broker/execa-protocol.ts
 src/process/spawn-broker/file-output.ts
 src/process/spawn-broker/file-reads.ts
+src/process/spawn-broker/gateway-startup.ts
 src/process/spawn-broker/host.ts
 src/process/spawn-broker/ipc.ts
 src/process/spawn-broker/pipe.ts
@@ -3191,6 +3200,7 @@ src/config/sessions/session-entry-patch.ts
 src/config/sessions/session-lifecycle-worker-publication.ts
 src/config/sessions/session-native-binding.ts
 src/plugin-state/plugin-state-publication.ts
+src/plugin-state/plugin-store-validation.ts
 src/config/sessions/transcript-recent-text.ts
 src/state/startup-metadata-live-read.worker.ts
 src/state/state-domain-publication.ts

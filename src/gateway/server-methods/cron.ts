@@ -103,6 +103,7 @@ import {
 } from "./cron-job-access.js";
 import { cronListHandler } from "./cron-list.js";
 import { cronListSuspendedHandler, cronReauthorizeHandler } from "./cron-reauthorize.js";
+import { cronJobReadViewForCaller } from "./cron-restore-authority.js";
 import { respondCronJobConfigRevisionConflict } from "./cron-revision-error.js";
 import { cronRunHandler } from "./cron-run.js";
 import { cronRunsHandler } from "./cron-runs.js";
@@ -167,7 +168,7 @@ export const cronHandlers: GatewayRequestHandlers = {
     "cron.get",
     validateCronGetParams,
     ({ respond, client, context }, { human, job }) => {
-      const view = cronJobReadView(job);
+      const view = cronJobReadViewForCaller(job, client);
       if (isDirectGatewayUserClient(client)) {
         const current = job.pendingOwnerProfileId ? context.cron.getJob(job.id) : job;
         Object.assign(view, cronViewerAccess(human, view, current));
