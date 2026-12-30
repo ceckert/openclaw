@@ -114,13 +114,13 @@ it("keeps config observation and application free of main-thread lease reads", a
   reads.restore();
 });
 
-it("settles the saved write if the lease expires before reload starts", async () => {
+it("refuses a saved write after one minute without reload lease renewal", async () => {
   const harness = await admittedWrite("expired-admission");
   const withLease = pluginLifecycleLease.withPluginLifecycleLeaseAsync;
   vi.spyOn(pluginLifecycleLease, "withPluginLifecycleLeaseAsync").mockImplementationOnce(
     (options, run) =>
-      withLease({ ...options, leaseMs: 1_000 }, (lease) => {
-        vi.setSystemTime(vi.getRealSystemTime() + 60_000);
+      withLease(options, (lease) => {
+        vi.setSystemTime(vi.getRealSystemTime() + 61_000);
         return run(lease);
       }),
   );

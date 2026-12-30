@@ -1116,7 +1116,12 @@ export function startGatewayConfigReloader(
     let enteredReload = false;
     const reload = runOutsidePluginLifecycleLease(() =>
       withPluginLifecycleLeaseAsync(
-        { signal: lifecycle.signal, processBound: true, onHeld: acknowledgeLeaseWait },
+        {
+          signal: lifecycle.signal,
+          processBound: true,
+          leaseMs: 60_000,
+          onHeld: acknowledgeLeaseWait,
+        },
         async (lease) => {
           await lease.assertOwned();
           enteredReload = true;
