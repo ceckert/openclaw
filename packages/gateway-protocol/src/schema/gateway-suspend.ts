@@ -5,6 +5,7 @@ import { stringLiteralUnion } from "./string-literal-union.js";
 
 const SuspensionTokenSchema = Type.String({ minLength: 1, maxLength: 128, pattern: "\\S" });
 const CountSchema = Type.Integer({ minimum: 0 });
+const SuspensionExpirySchema = Type.Union([CountSchema, Type.Null()]);
 
 const GatewayWriteCustodySchema = Type.Array(
   closedObject({
@@ -45,6 +46,7 @@ export const GatewaySuspendPrepareParamsSchema = closedObject({
   requestId: SuspensionTokenSchema,
   terminalPolicy: Type.Optional(stringLiteralUnion(["preserve", "terminate"])),
   drain: Type.Optional(Type.Boolean()),
+  freeze: Type.Optional(Type.Boolean()),
 });
 
 export const GatewaySuspendPrepareBusyResultSchema = closedObject({
@@ -59,7 +61,7 @@ export const GatewaySuspendPrepareBusyResultSchema = closedObject({
 export const GatewaySuspendPrepareDrainingResultSchema = closedObject({
   status: Type.Literal("draining"),
   suspensionId: SuspensionTokenSchema,
-  expiresAtMs: CountSchema,
+  expiresAtMs: SuspensionExpirySchema,
   retryAfterMs: CountSchema,
   activeCount: CountSchema,
   blockers: Type.Array(GatewaySuspendBlockerSchema),
@@ -69,7 +71,7 @@ export const GatewaySuspendPrepareDrainingResultSchema = closedObject({
 export const GatewaySuspendPrepareReadyResultSchema = closedObject({
   status: Type.Literal("ready"),
   suspensionId: SuspensionTokenSchema,
-  expiresAtMs: CountSchema,
+  expiresAtMs: SuspensionExpirySchema,
   activeCount: CountSchema,
   blockers: Type.Array(GatewaySuspendBlockerSchema),
   writeCustody: Type.Optional(GatewayWriteCustodySchema),
@@ -94,7 +96,7 @@ export const GatewaySuspendStatusDrainingResultSchema = closedObject({
   status: Type.Literal("draining"),
   ownerId: Type.Optional(SuspensionTokenSchema),
   phase: Type.Optional(stringLiteralUnion(["draining", "interrupting", "exiting"])),
-  expiresAtMs: CountSchema,
+  expiresAtMs: SuspensionExpirySchema,
   retryAfterMs: CountSchema,
   activeCount: CountSchema,
   blockers: Type.Array(GatewaySuspendBlockerSchema),
@@ -104,7 +106,7 @@ export const GatewaySuspendStatusDrainingResultSchema = closedObject({
 export const GatewaySuspendStatusReadyResultSchema = closedObject({
   status: Type.Literal("ready"),
   ownerId: Type.Optional(SuspensionTokenSchema),
-  expiresAtMs: CountSchema,
+  expiresAtMs: SuspensionExpirySchema,
   writeCustody: Type.Optional(GatewayWriteCustodySchema),
 });
 
@@ -136,7 +138,7 @@ export const GatewaySuspendHandoffParamsSchema = closedObject({
 export const GatewaySuspendHandoffResultSchema = closedObject({
   status: stringLiteralUnion(["armed", "committed"]),
   suspensionId: SuspensionTokenSchema,
-  expiresAtMs: CountSchema,
+  expiresAtMs: SuspensionExpirySchema,
 });
 
 export type GatewaySuspendBlocker = Static<typeof GatewaySuspendBlockerSchema>;

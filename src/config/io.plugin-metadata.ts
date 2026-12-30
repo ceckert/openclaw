@@ -222,10 +222,15 @@ export function resolveConfigWidePluginMetadataSnapshot(
       return cached;
     }
     const input = resolveConfigWideSnapshotInput(key, params);
-    const snapshot =
-      params.resolved && configWideSnapshotInputs.get(params.resolved) === input
-        ? adoptConfigWidePluginMetadataSnapshot(params.resolved, params)
-        : resolveConfigWidePluginMetadataSnapshotImpl(params, workspaceDirs);
+    let snapshot: PluginMetadataSnapshot;
+    if (params.resolved && configWideSnapshotInputs.get(params.resolved) === input) {
+      snapshot = adoptConfigWidePluginMetadataSnapshot(params.resolved, params);
+    } else {
+      if (params.resolved) {
+        adoptSharedPluginDiscovery(getPluginMetadataSnapshotCache(params.resolved));
+      }
+      snapshot = resolveConfigWidePluginMetadataSnapshotImpl(params, workspaceDirs);
+    }
     configWideSnapshotInputs.set(snapshot, input);
     cachePluginMetadataSnapshot(key, snapshot);
     return snapshot;

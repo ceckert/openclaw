@@ -42,7 +42,9 @@ function respondSuspendStatus(
       undefined,
       errorShape(ErrorCodes.UNAVAILABLE, conflictMessage, {
         retryable: true,
-        retryAfterMs: Math.max(0, result.expiresAtMs - Date.now()),
+        ...(result.expiresAtMs !== null
+          ? { retryAfterMs: Math.max(0, result.expiresAtMs - Date.now()) }
+          : {}),
         details: { reason: "gateway-suspension-conflict", expiresAtMs: result.expiresAtMs },
       }),
     );
@@ -104,6 +106,7 @@ export const suspendHandlers: GatewayRequestHandlers = {
       caller: `gateway.suspend.prepare ${callerDescription(client)}`,
       terminalPolicy: params.terminalPolicy ?? "preserve",
       ...(params.drain === true ? { drain: true } : {}),
+      ...(params.freeze === true ? { freeze: true } : {}),
       pauseScheduling: () => context.cron.pauseScheduling(),
       resumeScheduling: () => context.cron.resumeScheduling(),
       inspect: createGatewayServerActiveWorkInspectors(context),

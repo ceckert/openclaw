@@ -63,6 +63,39 @@ describe("gateway suspend handlers", () => {
     ]);
   });
 
+  it("forwards freeze mode and omits retryAfterMs when competing lease is frozen", async () => {
+    const frozenReady = {
+      status: "ready",
+      suspensionId: "suspension-frozen",
+      expiresAtMs: null,
+      activeCount: 0,
+      blockers: [],
+      writeCustody: [],
+    };
+    coordinator.prepare.mockReturnValueOnce(frozenReady);
+    const prepared = await invoke("gateway.suspend.prepare", {
+      requestId: "request-freeze",
+      freeze: true,
+    });
+    expect(coordinator.prepare).toHaveBeenCalledWith(
+      expect.objectContaining({ requestId: "request-freeze", freeze: true }),
+    );
+    expect(prepared.respond).toHaveBeenCalledWith(true, frozenReady);
+
+    coordinator.prepare.mockReturnValueOnce({ status: "conflict", expiresAtMs: null });
+    const conflict = await invoke("gateway.suspend.prepare", { requestId: "request-other" });
+    expect(conflict.respond.mock.calls[0]).toEqual([
+      false,
+      undefined,
+      expect.objectContaining({
+        code: "UNAVAILABLE",
+        retryable: true,
+        details: { reason: "gateway-suspension-conflict", expiresAtMs: null },
+      }),
+    ]);
+    expect(conflict.respond.mock.calls[0]?.[2]).not.toHaveProperty("retryAfterMs");
+  });
+
   it.each([
     ["gateway.suspend.prepare", false],
     ["gateway.suspend.status", true],

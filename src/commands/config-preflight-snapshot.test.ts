@@ -638,3 +638,33 @@ it.each([
     }
   });
 });
+
+it("persists state.upgrade.convergedBuild on fresh gateway boot 1 so boot 2 skips migration planning", async () => {
+  await withDoctorConfigPreflightHome(async (home) => {
+    const stateDir = process.env.OPENCLAW_STATE_DIR ?? path.join(home, ".openclaw");
+    const databasePath = path.join(stateDir, "state", "openclaw.sqlite");
+    writeConfig(home, { gateway: { mode: "local" }, plugins: { enabled: false } });
+    expect(fs.existsSync(databasePath)).toBe(false);
+
+    const automaticConfigRepair = await import("./doctor/shared/automatic-config-repair.js");
+    const startupMigrations = await import("./doctor-startup-migrations.js");
+    const { readConfigMachineState } = await import("../state/config-machine-state.js");
+    const configPlan = vi.spyOn(automaticConfigRepair, "planAutomaticConfigRepair");
+    const automationPlan = vi.spyOn(startupMigrations, "planDoctorStartupMigrations");
+
+    const first = await runStartupConfigPreflight({ gateway: true, observe: false });
+    expect(first.snapshot.valid).toBe(true);
+    expect(fs.existsSync(databasePath)).toBe(true);
+    expect(
+      readConfigMachineState<string>("state.upgrade.convergedBuild", { env: process.env }),
+    ).toEqual(expect.any(String));
+    expect(configPlan).toHaveBeenCalledTimes(1);
+    expect(automationPlan).toHaveBeenCalledTimes(1);
+
+    await closeOpenClawStateDatabaseAsync();
+    const second = await runStartupConfigPreflight({ gateway: true, observe: false });
+    expect(second.snapshot.valid).toBe(true);
+    expect(configPlan).toHaveBeenCalledTimes(1);
+    expect(automationPlan).toHaveBeenCalledTimes(1);
+  });
+});

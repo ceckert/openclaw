@@ -2,7 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resolveConfigWidePluginMetadataSnapshot } from "../config/io.plugin-metadata.js";
 import type { PluginInstallRecord } from "../config/types.plugins.js";
+import { validateConfigObjectWithPlugins } from "../config/validation.js";
 import {
   isPluginCandidateInstallOwnerAmbiguous,
   resolvePluginCandidateInstallOwner,
@@ -1160,5 +1162,101 @@ describe("discoverOpenClawPlugins", () => {
     });
     expect(bundledOnly.candidates.map((candidate) => candidate.idHint)).toEqual(["bundled-plugin"]);
     expect(bundledOnly.diagnostics).toEqual([]);
+  });
+
+  it("caches bundled stock plugin discovery across changing workspaceDirs and fresh plugin caches", () => {
+    const { packageRoot, bundledDir, env: bundledEnv } = bundledFixture("unused", true);
+    const workspaceA = path.join(testRoot, "workspace-a");
+    const workspaceB = path.join(testRoot, "workspace-b");
+    const workspaceC = path.join(testRoot, "workspace-c");
+
+    for (const [root, id] of [
+      [bundledDir, "bundled-stock"],
+      [path.join(workspaceA, ".openclaw", "extensions"), "ws-alpha"],
+      [path.join(workspaceB, ".openclaw", "extensions"), "ws-beta"],
+      [path.join(workspaceC, ".openclaw", "extensions"), "ws-gamma"],
+    ] as const) {
+      createPlugin(path.join(root, id), `@openclaw/${id}`, id);
+    }
+
+    const env = { ...bundledEnv, HOME: testRoot };
+    const canonicalBundledDir = fs.realpathSync(bundledDir);
+    const origReaddirSync = fs.readdirSync;
+    let stockDirScans = 0;
+    vi.spyOn(fs, "readdirSync").mockImplementation(((target: fs.PathLike, options?: unknown) => {
+      try {
+        if (fs.realpathSync(String(target)) === canonicalBundledDir) {
+          stockDirScans += 1;
+        }
+      } catch {}
+      return origReaddirSync(target, options as Parameters<typeof fs.readdirSync>[1]);
+    }) as typeof fs.readdirSync);
+
+    withOpenClawPackageArgv(packageRoot, () => {
+      const cfgA = {
+        agents: {
+          ownership: "explicit" as const,
+          entries: { alpha: { workspace: workspaceA } },
+        },
+        plugins: { allow: ["bundled-stock", "ws-alpha"] },
+      };
+      const snapA = resolveConfigWidePluginMetadataSnapshot({
+        config: cfgA,
+        env,
+        allowCurrent: false,
+      });
+      expect(snapA.plugins.map((plugin) => plugin.id).toSorted()).toEqual([
+        "bundled-stock",
+        "ws-alpha",
+      ]);
+      expect(stockDirScans).toBe(1);
+
+      const cfgAB = {
+        agents: {
+          ownership: "explicit" as const,
+          entries: {
+            alpha: { workspace: workspaceA },
+            beta: { workspace: workspaceB },
+          },
+        },
+        plugins: { allow: ["bundled-stock", "ws-alpha", "ws-beta"] },
+      };
+      const snapAB = resolveConfigWidePluginMetadataSnapshot({
+        config: cfgAB,
+        env,
+        allowCurrent: false,
+      });
+      expect(snapAB.plugins.map((plugin) => plugin.id).toSorted()).toEqual([
+        "bundled-stock",
+        "ws-alpha",
+        "ws-beta",
+      ]);
+      expect(stockDirScans).toBe(1);
+
+      const validated = validateConfigObjectWithPlugins(
+        {
+          agents: {
+            ownership: "explicit" as const,
+            entries: { gamma: { workspace: workspaceC } },
+          },
+          plugins: { allow: ["bundled-stock", "ws-gamma"] },
+        },
+        { env },
+      );
+      expect(validated.ok).toBe(true);
+      expect(stockDirScans).toBe(1);
+
+      clearPluginMetadataLifecycleCaches();
+      const refreshed = resolveConfigWidePluginMetadataSnapshot({
+        config: cfgA,
+        env,
+        allowCurrent: false,
+      });
+      expect(refreshed.plugins.map((plugin) => plugin.id).toSorted()).toEqual([
+        "bundled-stock",
+        "ws-alpha",
+      ]);
+      expect(stockDirScans).toBe(2);
+    });
   });
 });

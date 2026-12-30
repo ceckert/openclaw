@@ -11,6 +11,8 @@ import type { PluginInstallRecord } from "../config/types.plugins.js";
 import { isRootFileMissingFailure } from "../infra/boundary-file-read.js";
 import { hasErrnoCode } from "../infra/errno.js";
 import { INSTALL_TRANSACTION_DIR_PREFIX } from "../infra/install-safe-path.js";
+import { pruneMapToMaxSize } from "../infra/map-size.js";
+import { resolveGlobalSingleton } from "../shared/global-singleton.js";
 import { resolveUserPath } from "../utils.js";
 import { resolveCompatibilityHostVersion } from "../version.js";
 import { detectBundleManifestFormat, loadBundleManifest } from "./bundle-manifest.js";
@@ -70,7 +72,14 @@ import {
   readPluginCacheFile,
 } from "./plugin-cache-files.js";
 import type { PluginDirectoryEntry } from "./plugin-cache-files.types.js";
-import { getPluginCache, type PluginCache } from "./plugin-cache.js";
+import {
+  adoptPluginCacheRootMetadata,
+  getPluginCache,
+  getStockPluginDiscoveryGeneration,
+  snapshotPluginCacheRootMetadata,
+  type PluginCache,
+  type PluginCacheRootMetadataSnapshot,
+} from "./plugin-cache.js";
 import { tracePluginLifecyclePhase } from "./plugin-lifecycle-trace.js";
 import type { PluginOrigin } from "./plugin-origin.types.js";
 import { groupPluginRecords } from "./record-groups.js";
@@ -1126,24 +1135,68 @@ export function adoptSharedPluginDiscovery(source: PluginCache): void {
   }
 }
 
-function discoverSharedPluginRoots(params: {
-  roots: Pick<PluginSourceRoots, "stock" | "global">;
-  installRecords?: Record<string, PluginInstallRecord>;
-  env: NodeJS.ProcessEnv;
-  rootScope?: PluginDiscoveryRootScope;
-}) {
-  const { roots, env } = params;
-  const cache = getPluginCache().metadata.sharedDiscovery;
-  const key = hashStableJson({
-    roots,
-    installRecords: Object.entries(params.installRecords ?? {}),
-    rootScope: params.rootScope ?? "all",
-    policy: discoveryPolicy(env, roots.stock),
-  });
-  const cached = cache.get(key);
-  if (cached) {
-    return cached;
+type SharedDiscoveryEntry = {
+  candidates: ReadonlyArray<{ candidate: PluginCandidate; usesWorkspace: boolean }>;
+  diagnostics: PluginDiscoveryResult["diagnostics"];
+  resourceDeclarations?: PluginDiscoveryResult["resourceDeclarations"];
+};
+
+type CachedStockDiscoveryEntry = {
+  shared: SharedDiscoveryEntry;
+  sourceCache: PluginCache;
+  rootMetadata: PluginCacheRootMetadataSnapshot;
+};
+
+const MAX_CACHED_STOCK_DISCOVERIES = 16;
+
+const STOCK_DISCOVERY_CACHE = resolveGlobalSingleton<{
+  generation: number;
+  entries: Map<string, CachedStockDiscoveryEntry>;
+}>(Symbol.for("openclaw.stockPluginDiscoveryCache"), () => ({
+  generation: -1,
+  entries: new Map(),
+}));
+
+function getStockDiscoveryEntries(): Map<string, CachedStockDiscoveryEntry> {
+  const generation = getStockPluginDiscoveryGeneration();
+  if (STOCK_DISCOVERY_CACHE.generation !== generation) {
+    STOCK_DISCOVERY_CACHE.entries.clear();
+    STOCK_DISCOVERY_CACHE.generation = generation;
   }
+  return STOCK_DISCOVERY_CACHE.entries;
+}
+
+function discoverStockPluginRoot(params: {
+  stockRoot: string | undefined;
+  env: NodeJS.ProcessEnv;
+}): SharedDiscoveryEntry {
+  const { stockRoot, env } = params;
+  const activeCache = getPluginCache();
+  const useProcessStockCache = env.OPENCLAW_DEV_RELOAD_BUNDLED_PLUGINS !== "1";
+  const key = hashStableJson({
+    phase: "stock",
+    permissionPolicy: activeCache.discoveryPermissionPolicy,
+    stockRoot: stockRoot ?? "",
+    policy: discoveryPolicy(env, stockRoot),
+  });
+  if (useProcessStockCache) {
+    const entries = getStockDiscoveryEntries();
+    const cached = entries.get(key);
+    if (cached) {
+      entries.delete(key);
+      entries.set(key, cached);
+      if (cached.sourceCache !== activeCache) {
+        adoptPluginCacheRootMetadata(activeCache, cached.rootMetadata);
+      }
+      return cached.shared;
+    }
+  } else {
+    const cached = activeCache.metadata.sharedDiscovery.get(key);
+    if (cached) {
+      return cached;
+    }
+  }
+
   const scanner = createPluginScanner(env);
   const { result, discoverInDirectory } = scanner;
   const workspaceCandidates = new Set<PluginCandidate>();
@@ -1154,13 +1207,18 @@ function discoverSharedPluginRoots(params: {
       workspaceCandidates.add(candidate);
     }
   };
+  const touchedRootDirs = new Set<string>();
+  if (stockRoot) {
+    touchedRootDirs.add(stockRoot);
+  }
   tracePluginLifecyclePhase(
     "discovery scan",
     () => {
       for (const sourceOverlayDir of listBundledSourceOverlayDirs({
-        bundledRoot: roots.stock,
+        bundledRoot: stockRoot,
         env,
       })) {
+        touchedRootDirs.add(sourceOverlayDir);
         const firstOverlay = result.candidates.length;
         discoverWorkspacePath({ rawPath: sourceOverlayDir, origin: "bundled" });
         for (const candidate of result.candidates.slice(firstOverlay)) {
@@ -1181,62 +1239,127 @@ function discoverSharedPluginRoots(params: {
           message: sourceCheckoutDependencyDiagnostic.message,
         });
       }
-      const sourceCheckoutExtensionsDir = resolveBundledSourceCheckoutExtensionsDir(roots.stock);
+      const sourceCheckoutExtensionsDir = resolveBundledSourceCheckoutExtensionsDir(stockRoot);
+      if (sourceCheckoutExtensionsDir) {
+        touchedRootDirs.add(sourceCheckoutExtensionsDir);
+      }
       const bundledDistOptOutDirectories = readBundledDistOptOutDirectoryNames(
         sourceCheckoutExtensionsDir,
         result.diagnostics,
       );
       if (sourceCheckoutExtensionsDir) {
         for (const dirName of bundledDistOptOutDirectories) {
+          const optOutDir = path.join(sourceCheckoutExtensionsDir, dirName);
+          touchedRootDirs.add(optOutDir);
           discoverWorkspacePath({
-            rawPath: path.join(sourceCheckoutExtensionsDir, dirName),
+            rawPath: optOutDir,
             origin: "bundled",
           });
         }
       }
-      if (roots.stock) {
+      if (stockRoot) {
         discoverInDirectory({
-          dir: roots.stock,
+          dir: stockRoot,
           origin: "bundled",
           skipDirectories: bundledDistOptOutDirectories,
         });
       }
       const sourceCheckoutMatchesBundledRoot = resolvesToSameDirectory(
         sourceCheckoutExtensionsDir,
-        roots.stock,
+        stockRoot,
       );
       if (sourceCheckoutExtensionsDir && !sourceCheckoutMatchesBundledRoot) {
         discoverInDirectory({
           dir: sourceCheckoutExtensionsDir,
           origin: "bundled",
-          skipDirectories: readChildDirectoryNames(roots.stock, result.diagnostics),
-        });
-      }
-      if (params.rootScope !== "bundled") {
-        const { installedPaths, installedPluginDirKeys, managedPluginDirs } =
-          prepareInstalledPluginPaths(params.installRecords, env, result.diagnostics);
-        for (const installedPath of installedPaths) {
-          discoverWorkspacePath({
-            rawPath: installedPath.path,
-            origin: "global",
-            ...(installedPath.installOwner ? { installOwner: installedPath.installOwner } : {}),
-            ...(installedPath.installOwnerAmbiguous ? { installOwnerAmbiguous: true } : {}),
-            requireBuiltRuntimeEntry: installedPath.requireBuiltRuntimeEntry,
-            managedPluginDirs,
-            scanFiles: true,
-          });
-        }
-        discoverInDirectory({
-          dir: roots.global,
-          origin: "global",
-          managedPluginDirs,
-          skipRootDirKeys: installedPluginDirKeys,
+          skipDirectories: readChildDirectoryNames(stockRoot, result.diagnostics),
         });
       }
     },
-    { scope: "shared" },
+    { scope: "stock" },
   );
-  const shared = {
+  for (const candidate of result.candidates) {
+    touchedRootDirs.add(candidate.rootDir);
+    if (candidate.packageDir) {
+      touchedRootDirs.add(candidate.packageDir);
+    }
+  }
+  const shared: SharedDiscoveryEntry = {
+    candidates: result.candidates.map((candidate) => ({
+      candidate,
+      usesWorkspace: workspaceCandidates.has(candidate),
+    })),
+    diagnostics: result.diagnostics,
+    resourceDeclarations: result.resourceDeclarations,
+  };
+  if (useProcessStockCache) {
+    const entries = getStockDiscoveryEntries();
+    entries.set(key, {
+      shared,
+      sourceCache: activeCache,
+      rootMetadata: snapshotPluginCacheRootMetadata(activeCache, touchedRootDirs),
+    });
+    pruneMapToMaxSize(entries, MAX_CACHED_STOCK_DISCOVERIES);
+  } else {
+    activeCache.metadata.sharedDiscovery.set(key, shared);
+  }
+  return shared;
+}
+
+function discoverGlobalPluginRoot(params: {
+  globalRoot: string;
+  stockRoot: string | undefined;
+  installRecords?: Record<string, PluginInstallRecord>;
+  env: NodeJS.ProcessEnv;
+}): SharedDiscoveryEntry {
+  const { globalRoot, stockRoot, env } = params;
+  const cache = getPluginCache().metadata.sharedDiscovery;
+  const key = hashStableJson({
+    phase: "global",
+    globalRoot,
+    installRecords: Object.entries(params.installRecords ?? {}),
+    policy: discoveryPolicy(env, stockRoot),
+  });
+  const cached = cache.get(key);
+  if (cached) {
+    return cached;
+  }
+  const scanner = createPluginScanner(env);
+  const { result, discoverInDirectory } = scanner;
+  const workspaceCandidates = new Set<PluginCandidate>();
+  const discoverWorkspacePath = (options: Parameters<typeof scanner.discoverFromPath>[0]) => {
+    const first = result.candidates.length;
+    scanner.discoverFromPath(options);
+    for (const candidate of result.candidates.slice(first)) {
+      workspaceCandidates.add(candidate);
+    }
+  };
+  tracePluginLifecyclePhase(
+    "discovery scan",
+    () => {
+      const { installedPaths, installedPluginDirKeys, managedPluginDirs } =
+        prepareInstalledPluginPaths(params.installRecords, env, result.diagnostics);
+      for (const installedPath of installedPaths) {
+        discoverWorkspacePath({
+          rawPath: installedPath.path,
+          origin: "global",
+          ...(installedPath.installOwner ? { installOwner: installedPath.installOwner } : {}),
+          ...(installedPath.installOwnerAmbiguous ? { installOwnerAmbiguous: true } : {}),
+          requireBuiltRuntimeEntry: installedPath.requireBuiltRuntimeEntry,
+          managedPluginDirs,
+          scanFiles: true,
+        });
+      }
+      discoverInDirectory({
+        dir: globalRoot,
+        origin: "global",
+        managedPluginDirs,
+        skipRootDirKeys: installedPluginDirKeys,
+      });
+    },
+    { scope: "global" },
+  );
+  const shared: SharedDiscoveryEntry = {
     candidates: result.candidates.map((candidate) => ({
       candidate,
       usesWorkspace: workspaceCandidates.has(candidate),
@@ -1246,6 +1369,33 @@ function discoverSharedPluginRoots(params: {
   };
   cache.set(key, shared);
   return shared;
+}
+
+function discoverSharedPluginRoots(params: {
+  roots: Pick<PluginSourceRoots, "stock" | "global">;
+  installRecords?: Record<string, PluginInstallRecord>;
+  env: NodeJS.ProcessEnv;
+  rootScope?: PluginDiscoveryRootScope;
+}): SharedDiscoveryEntry {
+  const stock = discoverStockPluginRoot({ stockRoot: params.roots.stock, env: params.env });
+  if (params.rootScope === "bundled") {
+    return stock;
+  }
+  const global = discoverGlobalPluginRoot({
+    globalRoot: params.roots.global,
+    stockRoot: params.roots.stock,
+    installRecords: params.installRecords,
+    env: params.env,
+  });
+  const resourceDeclarations =
+    stock.resourceDeclarations?.length || global.resourceDeclarations?.length
+      ? [...(stock.resourceDeclarations ?? []), ...(global.resourceDeclarations ?? [])]
+      : undefined;
+  return {
+    candidates: [...stock.candidates, ...global.candidates],
+    diagnostics: [...stock.diagnostics, ...global.diagnostics],
+    ...(resourceDeclarations ? { resourceDeclarations } : {}),
+  };
 }
 
 export function discoverOpenClawPlugins(params: {

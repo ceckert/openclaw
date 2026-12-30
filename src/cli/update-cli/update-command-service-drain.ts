@@ -112,7 +112,7 @@ export async function withGatewayMaintenanceDrain<T>(
       (!lastObservation ||
         lastObservation.status === "busy" ||
         lastObservation.suspensionId !== suspensionId ||
-        lastObservation.expiresAtMs <= Date.now())
+        (lastObservation.expiresAtMs !== null && lastObservation.expiresAtMs <= Date.now()))
     ) {
       throw new GatewayServiceStopUnsafeError(
         "Gateway maintenance suspension expired or changed; the Gateway was not stopped. Retry the update after lifecycle inspection is available.",
@@ -126,7 +126,7 @@ export async function withGatewayMaintenanceDrain<T>(
       !lastObservation ||
       lastObservation.status === "busy" ||
       lastObservation.suspensionId !== suspensionId ||
-      lastObservation.expiresAtMs <= Date.now() ||
+      (lastObservation.expiresAtMs !== null && lastObservation.expiresAtMs <= Date.now()) ||
       lastObservation.writeCustody === undefined
     ) {
       throw new GatewayServiceStopUnsafeError(
@@ -346,7 +346,12 @@ export async function withGatewayMaintenanceDrain<T>(
           suspensionId = lastObservation.suspensionId;
           deadline =
             performance.now() +
-            Math.min(drainBudgetMs, Math.max(0, lastObservation.expiresAtMs - Date.now() - 15_000));
+            (lastObservation.expiresAtMs === null
+              ? drainBudgetMs
+              : Math.min(
+                  drainBudgetMs,
+                  Math.max(0, lastObservation.expiresAtMs - Date.now() - 15_000),
+                ));
         }
         observationFailure = undefined;
       } catch (error) {

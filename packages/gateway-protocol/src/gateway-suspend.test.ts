@@ -44,6 +44,7 @@ describe("gateway suspension protocol", () => {
     schemaValidation(HandoffResult).accepts(
       { ...receipt, status: "armed" },
       { ...receipt, status: "committed" },
+      { suspensionId: "held-lease", expiresAtMs: null, status: "armed" },
     );
     schemaValidation(HandoffResult).rejects({ ...receipt, status: "scheduled" });
   });
@@ -71,6 +72,15 @@ describe("gateway suspension protocol", () => {
     expect(validateGatewaySuspendPrepareParams({ requestId: "host-request", drain: false })).toBe(
       true,
     );
+    expect(validateGatewaySuspendPrepareParams({ requestId: "host-request", freeze: true })).toBe(
+      true,
+    );
+    expect(validateGatewaySuspendPrepareParams({ requestId: "host-request", freeze: false })).toBe(
+      true,
+    );
+    expect(validateGatewaySuspendPrepareParams({ requestId: "host-request", freeze: "true" })).toBe(
+      false,
+    );
     expect(validateGatewaySuspendPrepareParams({ requestId: "host-request", drain: "true" })).toBe(
       false,
     );
@@ -90,18 +100,32 @@ describe("gateway suspension protocol", () => {
     };
 
     const { suspensionId: _id, expiresAtMs: _expiry, ...busy } = draining;
-    validation(validateGatewaySuspendPrepareResult).accepts(draining, {
-      ...busy,
-      status: "busy",
-      reason: "active-work",
-    });
+    validation(validateGatewaySuspendPrepareResult).accepts(
+      draining,
+      {
+        ...busy,
+        status: "busy",
+        reason: "active-work",
+      },
+      {
+        status: "ready",
+        suspensionId: "frozen-lease",
+        expiresAtMs: null,
+        activeCount: 0,
+        blockers: [],
+      },
+    );
     validation(validateGatewaySuspendPrepareResult).rejects({ ...draining, unexpected: true });
   });
 
   it("accepts running status and closed draining status results", () => {
     const draining = drainingResult("terminal-persistence");
 
-    validation(validateGatewaySuspendStatusResult).accepts(draining, { status: "running" });
+    validation(validateGatewaySuspendStatusResult).accepts(
+      draining,
+      { status: "running" },
+      { status: "ready", expiresAtMs: null },
+    );
     validation(validateGatewaySuspendStatusResult).rejects({ ...draining, suspensionId: "id" });
   });
 

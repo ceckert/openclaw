@@ -397,6 +397,78 @@ describe("gateway suspend coordinator", () => {
       expect(getGatewaySuspendStatus(LEASE)).toEqual({ status: "running" });
     },
   );
+
+  it("holds freeze suspension across wall-clock jumps until explicitly resumed", () => {
+    vi.useFakeTimers();
+    let nowMs = 1_000;
+    expect(prepare({ freeze: true, inspect: {}, nowMs: () => nowMs })).toEqual({
+      status: "ready",
+      suspensionId: LEASE,
+      expiresAtMs: null,
+      activeCount: 0,
+      blockers: [],
+      writeCustody: [],
+    });
+    expect(getGatewaySuspendAdmissionPhase()).toBe("prepared");
+    expect(isGatewayWorkAdmissionClosed()).toBe(true);
+
+    nowMs += 20 * 60_000;
+    vi.advanceTimersByTime(20 * 60_000);
+    expect(resumeScheduling).not.toHaveBeenCalled();
+    expect(isGatewayWorkAdmissionClosed()).toBe(true);
+    expect(tryBeginGatewayRootWorkAdmission()).toBeNull();
+    expect(getGatewaySuspendStatus(LEASE)).toEqual({
+      status: "ready",
+      expiresAtMs: null,
+      writeCustody: [],
+    });
+    expect(prepare({ freeze: false, inspect: {}, nowMs: () => nowMs })).toEqual({
+      status: "conflict",
+      expiresAtMs: null,
+    });
+    expect(prepare({ freeze: true, inspect: {}, nowMs: () => nowMs })).toMatchObject({
+      status: "ready",
+      suspensionId: LEASE,
+      expiresAtMs: null,
+    });
+
+    expect(resumeGatewaySuspend(LEASE)).toEqual(resumed);
+    expect(resumeScheduling).toHaveBeenCalledOnce();
+    expect(isGatewayWorkAdmissionClosed()).toBe(false);
+  });
+
+  it("transitions drain with freeze into indefinite hold once write custody clears", () => {
+    vi.useFakeTimers();
+    let nowMs = 1_000;
+    let pending = 1;
+    const inspect = { getTerminalPersistence: () => pending };
+
+    expect(prepare({ drain: true, freeze: true, inspect, nowMs: () => nowMs })).toMatchObject({
+      status: "draining",
+      suspensionId: LEASE,
+      expiresAtMs: 1_000 + DRAIN_BUDGET_MS,
+    });
+
+    pending = 0;
+    nowMs += 1_000;
+    expect(getGatewaySuspendStatus(LEASE)).toEqual({
+      status: "ready",
+      expiresAtMs: null,
+      writeCustody: [],
+    });
+
+    nowMs += 20 * 60_000;
+    vi.advanceTimersByTime(20 * 60_000);
+    expect(resumeScheduling).not.toHaveBeenCalled();
+    expect(isGatewayWorkAdmissionClosed()).toBe(true);
+    expect(getGatewaySuspendStatus(LEASE)).toEqual({
+      status: "ready",
+      expiresAtMs: null,
+      writeCustody: [],
+    });
+    expect(resumeGatewaySuspend(LEASE)).toEqual(resumed);
+    expect(resumeScheduling).toHaveBeenCalledOnce();
+  });
 });
 describe("external restart handoff", () => {
   const setup = (draining = true) => {

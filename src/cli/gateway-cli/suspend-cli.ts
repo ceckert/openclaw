@@ -74,7 +74,7 @@ export async function runGatewaySuspend(
       deps.runtime.log(colorize(rich, theme.success, "Gateway suspension prepared."));
       deps.runtime.log(`${colorize(rich, theme.muted, "Suspension ID:")} ${latest.suspensionId}`);
       deps.runtime.log(
-        `${colorize(rich, theme.muted, "Expires:")} ${new Date(latest.expiresAtMs).toISOString()} (${latest.expiresAtMs} ms)`,
+        `${colorize(rich, theme.muted, "Expires:")} ${latest.expiresAtMs === null ? "never (frozen)" : `${new Date(latest.expiresAtMs).toISOString()} (${latest.expiresAtMs} ms)`}`,
       );
       const port = options.rpcOpts.localPortOverride;
       const command = `openclaw gateway resume ${latest.suspensionId}`;

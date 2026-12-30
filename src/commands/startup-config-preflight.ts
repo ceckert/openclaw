@@ -276,6 +276,17 @@ async function prepareStartupConfig(
         }
       }
     }
+    const convergenceWarnings: string[] = [];
+    await beforeStatePreparation(read.snapshot);
+    assertLeaseCurrent();
+    const { recordFreshStateBootstrapConvergence } = await import("../state/state-upgrade.js");
+    try {
+      await recordFreshStateBootstrapConvergence(env);
+    } catch (error) {
+      convergenceWarnings.push(
+        `Could not record startup convergence receipt; startup will retry on the next boot: ${String(error)}`,
+      );
+    }
     const verification = await withPluginCache(
       read.pluginMetadataSnapshot
         ? getPluginMetadataSnapshotCache(read.pluginMetadataSnapshot)
@@ -293,6 +304,7 @@ async function prepareStartupConfig(
     );
     setActiveDegradedPlugins(verification.quarantinedPlugins);
     recordStartupMigrationWarnings([
+      ...convergenceWarnings,
       ...readStartupStateWarnings(env),
       ...(verification.warnings ?? []),
       ...(verification.deferredPlugins ?? []).map(

@@ -29,11 +29,11 @@ type GatewaySuspendTerminalPolicy = NonNullable<GatewaySuspendPrepareParams["ter
 
 type GatewaySuspendPrepareResult =
   | GatewaySuspendPrepareWireResult
-  | { status: "conflict"; expiresAtMs: number };
+  | { status: "conflict"; expiresAtMs: number | null };
 
 type GatewaySuspendStatusResult =
   | GatewaySuspendStatusWireResult
-  | { status: "conflict"; expiresAtMs: number };
+  | { status: "conflict"; expiresAtMs: number | null };
 
 type GatewaySuspendResumeResult =
   | GatewaySuspendResumeWireResult
@@ -49,9 +49,10 @@ type HeldGatewaySuspension = {
   requestId: string;
   terminalPolicy: GatewaySuspendTerminalPolicy;
   drain: boolean;
+  freeze: boolean;
   suspensionId: string;
-  expiresAtMs: number;
-  deadlineAtMs: number;
+  expiresAtMs: number | null;
+  deadlineAtMs: number | null;
   inspect?: Partial<GatewayActiveWorkInspectors>;
   handoff?: GatewaySuspendHandoffOwner;
   committedStopOwner?: GatewaySuspendHandoffOwner;
@@ -113,8 +114,21 @@ function resumeAndReopen(entry: HeldGatewaySuspension, reason = "resume"): void 
   }
 }
 
+function isHeldSuspensionExpired(held: HeldGatewaySuspension): boolean {
+  return (
+    (held.expiresAtMs !== null && held.nowMs() >= held.expiresAtMs) ||
+    (held.deadlineAtMs !== null && performance.now() >= held.deadlineAtMs)
+  );
+}
+
+function enterIndefiniteFreeze(held: HeldGatewaySuspension): void {
+  held.expiresAtMs = null;
+  held.deadlineAtMs = null;
+  clearEntryTimer(held);
+}
+
 function normalizeExpiredHeldSuspension(held: HeldGatewaySuspension): HeldGatewaySuspension | null {
-  if (held.nowMs() < held.expiresAtMs && performance.now() < held.deadlineAtMs) {
+  if (!isHeldSuspensionExpired(held)) {
     return held;
   }
   resumeAndReopen(held, "expired");
@@ -146,6 +160,10 @@ function resumeSchedulingBeforeReopen(params: {
 }
 
 function armExpiry(entry: HeldGatewaySuspension): HeldGatewaySuspension {
+  if (entry.expiresAtMs === null || entry.deadlineAtMs === null) {
+    clearEntryTimer(entry);
+    return entry;
+  }
   const remainingMs = Math.min(
     entry.expiresAtMs - entry.nowMs(),
     entry.deadlineAtMs - performance.now(),
@@ -158,6 +176,10 @@ function armExpiry(entry: HeldGatewaySuspension): HeldGatewaySuspension {
 }
 
 function renewHeldSuspension(held: HeldGatewaySuspension, nowMs: number): void {
+  if (held.freeze) {
+    enterIndefiniteFreeze(held);
+    return;
+  }
   held.expiresAtMs = nowMs + GATEWAY_SUSPEND_TTL_MS;
   held.deadlineAtMs = performance.now() + GATEWAY_SUSPEND_TTL_MS;
   scheduleResume(held, GATEWAY_SUSPEND_TTL_MS);
@@ -179,6 +201,9 @@ function refreshHeldSuspension(held: HeldGatewaySuspension): GatewayActiveWorkSn
       throw new Error("gateway suspension admission changed during drain completion");
     }
     held.commitAdmission = undefined;
+    if (held.freeze) {
+      enterIndefiniteFreeze(held);
+    }
   }
   return snapshot;
 }
@@ -203,6 +228,7 @@ export function prepareGatewaySuspend(params: {
   requestId: string;
   terminalPolicy?: GatewaySuspendTerminalPolicy;
   drain?: boolean;
+  freeze?: boolean;
   pauseScheduling: () => void;
   resumeScheduling: () => void;
   inspect?: Partial<GatewayActiveWorkInspectors>;
@@ -213,18 +239,20 @@ export function prepareGatewaySuspend(params: {
 }): GatewaySuspendPrepareResult {
   const terminalPolicy = params.terminalPolicy ?? "preserve";
   const drain = params.drain === true;
+  const freeze = params.freeze === true;
   const activeWorkOptions = {
     ignoreTerminalSessions: terminalPolicy === "terminate",
   };
   const nowMs = (params.nowMs ?? Date.now)();
-  const ttlMs = drain ? GATEWAY_SUSPEND_DRAIN_BUDGET_MS : GATEWAY_SUSPEND_TTL_MS;
-  const deadlineAtMs = performance.now() + ttlMs;
+  const ttlMs = drain ? GATEWAY_SUSPEND_DRAIN_BUDGET_MS : freeze ? null : GATEWAY_SUSPEND_TTL_MS;
+  const deadlineAtMs = ttlMs === null ? null : performance.now() + ttlMs;
   const existing = currentSuspension();
   if (existing) {
     if (
       existing.requestId !== params.requestId ||
       existing.terminalPolicy !== terminalPolicy ||
-      existing.drain !== drain
+      existing.drain !== drain ||
+      existing.freeze !== freeze
     ) {
       return { status: "conflict", expiresAtMs: existing.expiresAtMs };
     }
@@ -290,7 +318,11 @@ export function prepareGatewaySuspend(params: {
     params.pauseScheduling();
     schedulingPaused = true;
     const snapshot = createGatewayActiveWorkSnapshot(params.inspect, activeWorkOptions);
-    if ((params.nowMs ?? Date.now)() >= nowMs + ttlMs || performance.now() >= deadlineAtMs) {
+    if (
+      ttlMs !== null &&
+      deadlineAtMs !== null &&
+      ((params.nowMs ?? Date.now)() >= nowMs + ttlMs || performance.now() >= deadlineAtMs)
+    ) {
       throw new Error("gateway suspension expired during preparation");
     }
     if (!snapshot.idle && !drain) {
@@ -311,15 +343,17 @@ export function prepareGatewaySuspend(params: {
       throw new Error("gateway suspension admission changed during preparation");
     }
     reopenAdmission = admission.release;
-    const expiresAtMs = nowMs + ttlMs;
+    const holdIndefinitely = freeze && ready;
+    const expiresAtMs = holdIndefinitely || ttlMs === null ? null : nowMs + ttlMs;
     const held = armExpiry({
       owner,
       requestId: params.requestId,
       terminalPolicy,
       drain,
+      freeze,
       suspensionId,
       expiresAtMs,
-      deadlineAtMs,
+      deadlineAtMs: holdIndefinitely ? null : deadlineAtMs,
       inspect: params.inspect,
       commitAdmission: ready ? undefined : admission.commit,
       reopenAdmission,
@@ -364,7 +398,9 @@ export async function requestGatewaySuspendHandoff(
     (held.inspect?.getTerminalPersistence?.() ?? 0) > 0
   ) {
     const remainingMs =
-      Math.min(held.expiresAtMs - held.nowMs(), held.deadlineAtMs - performance.now()) - 15_000;
+      held.expiresAtMs === null || held.deadlineAtMs === null
+        ? 250
+        : Math.min(held.expiresAtMs - held.nowMs(), held.deadlineAtMs - performance.now()) - 15_000;
     if (remainingMs <= 0) {
       break;
     }
@@ -380,12 +416,7 @@ function handoffRefusal(
   held: HeldGatewaySuspension,
   owner: GatewaySuspendHandoffOwner,
 ): HandoffRefusal | undefined {
-  if (
-    COORDINATOR_STATE.current !== held ||
-    held.nowMs() >= held.expiresAtMs ||
-    performance.now() >= held.deadlineAtMs ||
-    !owner.isCurrent()
-  ) {
+  if (COORDINATOR_STATE.current !== held || isHeldSuspensionExpired(held) || !owner.isCurrent()) {
     return { message: "gateway suspension or host iteration changed" };
   }
   if (!held.inspect?.getTerminalPersistence) {

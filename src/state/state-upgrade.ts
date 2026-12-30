@@ -50,6 +50,15 @@ export type StateUpgradeResult =
 
 const CONVERGED_BUILD_KEY = "state.upgrade.convergedBuild";
 let trialConvergence: { buildId: string; env: NodeJS.ProcessEnv } | undefined;
+const pendingFreshConvergence = new Map<string, string>();
+
+function canonicalStateDirKey(stateDir: string): string {
+  try {
+    return fs.realpathSync.native(stateDir);
+  } catch {
+    return path.resolve(stateDir);
+  }
+}
 
 export async function recordCommittedTrialConvergence(): Promise<void> {
   const converged = trialConvergence;
@@ -61,6 +70,17 @@ export async function recordCommittedTrialConvergence(): Promise<void> {
   await writeConfigMachineStateAsync(CONVERGED_BUILD_KEY, converged.buildId, {
     env: converged.env,
   });
+}
+
+export async function recordFreshStateBootstrapConvergence(env: NodeJS.ProcessEnv): Promise<void> {
+  const stateKey = canonicalStateDirKey(resolveStateDir(env));
+  const buildId = pendingFreshConvergence.get(stateKey);
+  if (!buildId) {
+    return;
+  }
+  pendingFreshConvergence.delete(stateKey);
+  const { writeConfigMachineStateAsync } = await import("./config-machine-state-async.js");
+  await writeConfigMachineStateAsync(CONVERGED_BUILD_KEY, buildId, { env });
 }
 
 export function measureStateUpgradeStep<T, Args extends unknown[]>(
@@ -129,6 +149,8 @@ export async function upgradeStateDirectory(params: {
 }): Promise<StateUpgradeResult> {
   const { env, log } = params;
   const stateDir = path.resolve(resolveStateDir(env));
+  const stateDirKey = canonicalStateDirKey(stateDir);
+  pendingFreshConvergence.delete(stateDirKey);
   if (!fs.existsSync(stateDir)) {
     return { status: "current" };
   }
@@ -381,6 +403,9 @@ export async function upgradeStateDirectory(params: {
                 hasStartupLegacyStateSources(stateDir, mandatoryConfig, env, inventory),
               );
         bestEffortOnly = outdated.length === 0 && snapshot.valid && !legacySources && !futureConfig;
+        const hasStateDatabase = inventory.targets.some(
+          (target) => target.kind === "state" && target.version > 0,
+        );
         const skipMigration =
           outdated.length === 0 &&
           !configRepair &&
@@ -388,8 +413,7 @@ export async function upgradeStateDirectory(params: {
           !restampConfig &&
           !legacySources &&
           !hasDataWork &&
-          (!convergenceNeeded ||
-            !inventory.targets.some((target) => target.kind === "state" && target.version > 0));
+          (!convergenceNeeded || !hasStateDatabase);
         if (((configRepair || includeRepair) && !snapshot.valid) || restampConfig) {
           const { configRepairMountRefusal } = await import("../config/mutate.js");
           const reason = configRepairMountRefusal(snapshot.path, includeTarget);
@@ -503,6 +527,20 @@ export async function upgradeStateDirectory(params: {
         );
         if (skipMigration) {
           completeRestore?.();
+          if (
+            !hasStateDatabase &&
+            snapshot.valid &&
+            convergenceNeeded &&
+            convergenceClean &&
+            !workDeferred &&
+            buildId
+          ) {
+            if (restore) {
+              trialConvergence = { buildId, env };
+            } else {
+              pendingFreshConvergence.set(stateDirKey, buildId);
+            }
+          }
           return { status: "current" };
         }
         const [
@@ -841,24 +879,23 @@ export async function upgradeStateDirectory(params: {
               await closeOpenClawStateDatabaseAsync();
             }
             completeRestore?.();
-            if (
-              convergenceNeeded &&
-              convergenceClean &&
-              buildId &&
-              inventory.targets.some((target) => target.kind === "state" && target.version > 0)
-            ) {
+            if (convergenceNeeded && convergenceClean && buildId) {
               if (restore) {
                 trialConvergence = workDeferred ? undefined : { buildId, env };
                 return { status: upgraded ? "upgraded" : "current" };
               }
-              try {
-                await measureStateUpgradeStep("receipt-write", () =>
-                  writeConfigMachineStateAsync(CONVERGED_BUILD_KEY, buildId, { env }),
-                );
-              } catch (error) {
-                warnMigration("converged build record", error);
-              } finally {
-                await closeOpenClawStateDatabaseAsync();
+              if (hasStateDatabase) {
+                try {
+                  await measureStateUpgradeStep("receipt-write", () =>
+                    writeConfigMachineStateAsync(CONVERGED_BUILD_KEY, buildId, { env }),
+                  );
+                } catch (error) {
+                  warnMigration("converged build record", error);
+                } finally {
+                  await closeOpenClawStateDatabaseAsync();
+                }
+              } else if (!workDeferred) {
+                pendingFreshConvergence.set(stateDirKey, buildId);
               }
             }
             return { status: upgraded ? "upgraded" : "current" };

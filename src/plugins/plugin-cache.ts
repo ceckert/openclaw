@@ -29,15 +29,21 @@ export type { PluginCache } from "./plugin-cache.types.js";
 
 const state = resolveGlobalSingleton<{
   current?: PluginCache;
+  stockDiscoveryGeneration: number;
   snapshotOwners: WeakMap<object, PluginCache>;
   retirements: Array<{
     cache: PluginCache;
     completion: Promise<PromiseSettledResult<PluginHostCleanupResult>>;
   }>;
 }>(Symbol.for("openclaw.pluginCache"), () => ({
+  stockDiscoveryGeneration: 0,
   snapshotOwners: new WeakMap(),
   retirements: [],
 }));
+
+export function getStockPluginDiscoveryGeneration(): number {
+  return state.stockDiscoveryGeneration;
+}
 
 const cacheRetainers = resolveGlobalSingleton(
   Symbol.for("openclaw.pluginCacheRetainers"),
@@ -168,6 +174,9 @@ function createPluginMetadataCache(): PluginCache["metadata"] {
 }
 
 export function invalidatePluginCacheMetadata(cache: PluginCache): void {
+  if (cache.kind === "process") {
+    state.stockDiscoveryGeneration += 1;
+  }
   cache.inspectionNativeEsmPolicy = undefined;
   cache.sourceAdmissions?.invalidate();
   cache.metadata = createPluginMetadataCache();
@@ -317,6 +326,7 @@ export function getPluginMetadataSnapshotCache(snapshot: object): PluginCache {
 }
 
 export function resetPluginCache(): void {
+  state.stockDiscoveryGeneration += 1;
   const previous = state.current;
   state.current = undefined;
   if (previous) {
@@ -482,7 +492,95 @@ export function getPluginCacheRoot(rootDir: string): PluginRootCacheRecord {
   return root;
 }
 
-function mergeRootFacts<T>(target: Map<string, T>, source: Map<string, T>): void {
+export type PluginCacheRootMetadataSnapshot = {
+  roots: ReadonlyArray<{
+    rootDir: string;
+    files: ReadonlyMap<
+      string,
+      PluginRootCacheRecord["files"] extends Map<string, infer V> ? V : never
+    >;
+    checkedEntries: ReadonlyMap<
+      string,
+      PluginRootCacheRecord["checkedEntries"] extends Map<string, infer V> ? V : never
+    >;
+    paths: ReadonlyMap<
+      string,
+      PluginRootCacheRecord["paths"] extends Map<string, infer V> ? V : never
+    >;
+    directory?: PluginRootCacheRecord["directory"];
+  }>;
+  aliases: ReadonlyArray<readonly [string, string]>;
+};
+
+export function snapshotPluginCacheRootMetadata(
+  cache: PluginCache,
+  rootDirs: Iterable<string>,
+): PluginCacheRootMetadataSnapshot {
+  const canonicalRoots = new Set<string>();
+  const aliases: Array<readonly [string, string]> = [];
+  for (const rawDir of rootDirs) {
+    if (!rawDir) {
+      continue;
+    }
+    const lexical = path.resolve(rawDir);
+    const canonical = cache.rootAliases.get(rawDir) ?? cache.rootAliases.get(lexical) ?? lexical;
+    canonicalRoots.add(canonical);
+    if (lexical !== canonical) {
+      aliases.push([lexical, canonical]);
+    }
+    if (rawDir !== canonical && rawDir !== lexical) {
+      aliases.push([rawDir, canonical]);
+    }
+  }
+  const roots: PluginCacheRootMetadataSnapshot["roots"][number][] = [];
+  for (const rootDir of canonicalRoots) {
+    const record = cache.roots.get(rootDir);
+    if (!record) {
+      continue;
+    }
+    roots.push({
+      rootDir: record.rootDir,
+      files: new Map(record.files),
+      checkedEntries: new Map(record.checkedEntries),
+      paths: new Map(record.paths),
+      ...(record.directory !== undefined ? { directory: record.directory } : {}),
+    });
+  }
+  return { roots, aliases };
+}
+
+export function adoptPluginCacheRootMetadata(
+  target: PluginCache,
+  snapshot: PluginCacheRootMetadataSnapshot,
+): void {
+  for (const [alias, canonical] of snapshot.aliases) {
+    if (!target.rootAliases.has(alias)) {
+      target.rootAliases.set(alias, canonical);
+    }
+  }
+  for (const source of snapshot.roots) {
+    let record = target.roots.get(source.rootDir);
+    if (!record) {
+      record = {
+        rootDir: source.rootDir,
+        files: new Map(),
+        checkedEntries: new Map(),
+        paths: new Map(),
+        artifacts: new Map(),
+        runtimeArtifacts: new Map(),
+        entryBoundaries: new Map(),
+        entryPaths: new Map(),
+      };
+      target.roots.set(source.rootDir, record);
+    }
+    mergeRootFacts(record.files, source.files);
+    mergeRootFacts(record.checkedEntries, source.checkedEntries);
+    mergeRootFacts(record.paths, source.paths);
+    record.directory ??= source.directory;
+  }
+}
+
+function mergeRootFacts<T>(target: Map<string, T>, source: ReadonlyMap<string, T>): void {
   for (const [key, value] of source) {
     if (!target.has(key)) {
       target.set(key, value);
