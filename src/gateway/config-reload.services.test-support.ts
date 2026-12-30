@@ -550,6 +550,10 @@ export function registerPluginDrainReloadTests(enableRealSkillsRefresh: () => vo
       );
 
       it("does not hold new runs again while the turn that outlasted the drain budget still runs", async () => {
+        vi.useRealTimers();
+        vi.useFakeTimers({
+          toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+        });
         const test = await createDrainBudgetHarness("hybrid", true);
         const { harness } = test;
         const releases: Array<() => void> = [];
