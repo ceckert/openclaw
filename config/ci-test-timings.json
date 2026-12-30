@@ -2364,6 +2364,7 @@
       "release-full-agentic-control-plane-runtime-server#selector-162-31b244ef9518#generation-27cb6699e5da#part-1-of-1#include-162-9f7248e0b63d": 1000,
       "release-full-agentic-control-plane-runtime-server#selector-164-8fbb586ebfdc#generation-8a830745dda4#part-1-of-1#include-164-e3de952cbce7": 757,
       "release-full-agentic-control-plane-runtime-shared-token#selector-1-8424b9e04fd7#generation-28d20ec2f0a0#part-1-of-1#include-1-8fa5baa3150b": 174,
+      "release-full-agentic-control-plane-runtime-state#selector-124-4096f0f2bc4c#generation-7079d2e394ce#part-1-of-1#include-124-f6781b392808": 3615,
       "release-full-agentic-control-plane-runtime-state#selector-41-ced3076ba4eb#generation-dee42febc73c#part-1-of-1#include-41-54ae3ef5e24f": 836,
       "release-full-agentic-control-plane-runtime-state#selector-44-cfc89bee8580#generation-c2bfe84a097d#part-1-of-1#include-44-534008d909c1": 809,
       "release-full-agentic-control-plane-runtime-state#selector-45-4e3618f77acd#generation-98901b33118c#part-1-of-1#include-45-1232ac3b1df3": 842,
@@ -4537,7 +4538,7 @@
       }
     ]
   },
-  "source": "median of successful timing jobs from 10 CI and release-check runs: 49660257108, 49908930358, 49920501676, 49923997933, 49926520729, 49930519945, 49931344641, 49942588805, 49942691920, 49942812252; pull_request merge-ref runs: 49942588805, 49942691920, 49942812252; retired whole-file ci-workflow-planning timings after partitioning its tests into new file identities; real-Gateway UI median from successful scheduled-main jobs: 50161390190, 50149879879, 50113584710, 50100714965, 50088158493",
+  "source": "Runtime-state selector 124 lower bound from ceckert/openclaw run 52618276264 attempt 1 (GitHub job 162826745097 timed out after 3615s). Retained timings from median of successful timing jobs from 10 CI and release-check runs: 49660257108, 49908930358, 49920501676, 49923997933, 49926520729, 49930519945, 49931344641, 49942588805, 49942691920, 49942812252; pull_request merge-ref runs: 49942588805, 49942691920, 49942812252; retired whole-file ci-workflow-planning timings after partitioning its tests into new file identities; real-Gateway UI median from successful scheduled-main jobs: 50161390190, 50149879879, 50113584710, 50100714965, 50088158493",
   "toolingFileSeconds": {
     "boat": {},
     "blacksmith": {
@@ -7829,6 +7830,6 @@
     },
     "perFileOverheadSeconds": 0.8
   },
-  "updatedAt": "2026-12-17",
+  "updatedAt": "2026-12-30",
   "version": 1
 }
