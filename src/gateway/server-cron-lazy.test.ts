@@ -322,6 +322,27 @@ describe("createLazyGatewayCronState", () => {
     expect(cron.start).toHaveBeenCalledTimes(2);
   });
 
+  it("forwards reconcileAfterSleep through the lazy proxy", async () => {
+    const expected = {
+      reconciled: true,
+      rearmed: 1,
+      missedOneShot: 0,
+      suppressedHeartbeats: 0,
+    };
+    cron.reconcileAfterSleep = vi.fn(async () => expected);
+    const result = await lazy.cron.reconcileAfterSleep?.({
+      sleptAtMs: 1_000,
+      wokeAtMs: 2_000,
+      skipSuppressedHeartbeats: true,
+    });
+    expect(result).toEqual(expected);
+    expect(cron.reconcileAfterSleep).toHaveBeenCalledExactlyOnceWith({
+      sleptAtMs: 1_000,
+      wokeAtMs: 2_000,
+      skipSuppressedHeartbeats: true,
+    });
+  });
+
   it("forwards watcher reconciliation and teardown hooks through the proxy", async () => {
     await lazy.reconcileExitWatchers();
     await lazy.reconcileStreamWatchers();
@@ -348,6 +369,14 @@ function createCronService() {
     stop: vi.fn(),
     pauseScheduling: vi.fn(),
     resumeScheduling: vi.fn(),
+    reconcileAfterSleep: vi.fn<NonNullable<GatewayCronServiceContract["reconcileAfterSleep"]>>(
+      async () => ({
+        reconciled: true,
+        rearmed: 0,
+        missedOneShot: 0,
+        suppressedHeartbeats: 0,
+      }),
+    ),
     status: vi.fn(async () => ({ enabled: true }) as never),
     list: vi.fn(async () => [] as never),
     listPage: vi.fn<GatewayCronServiceContract["listPage"]>(),
