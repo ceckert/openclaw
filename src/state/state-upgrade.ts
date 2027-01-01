@@ -50,7 +50,7 @@ export type StateUpgradeResult =
   | { status: "current" | "upgraded" }
   | { status: "refused"; reason: string };
 
-const CONVERGED_BUILD_KEY = "state.upgrade.convergedBuild";
+export const CONVERGED_BUILD_KEY = "state.upgrade.convergedBuild";
 let trialConvergence: { buildId: string; env: NodeJS.ProcessEnv } | undefined;
 
 export async function recordCommittedTrialConvergence(): Promise<void> {
