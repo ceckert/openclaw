@@ -38,8 +38,10 @@ import {
 import { LEGACY_ROLLBACK_SOURCE } from "../update/legacy-rollback-source.js";
 import { MANIFEST_RESTORE_SOURCE } from "../update/rollback-source.js";
 import { createTrialPending, resolvePrefix, writeTrial, type Trial } from "../update/store.js";
+import * as runtimeVersion from "../version.js";
 import { resolveRuntimeServiceBuildId, VERSION } from "../version.js";
 import { withLiveStateReads } from "./artifact-preserving-state-reads.js";
+import { writeConfigMachineStateInDatabase } from "./config-machine-state-write.js";
 import { readConfigMachineState as readMachineState } from "./config-machine-state.js";
 import { closeOpenClawAgentDatabasesAsync } from "./openclaw-agent-db-lifecycle.js";
 import { getOpenClawAgentMigrationSchema } from "./openclaw-agent-schema-history.js";
@@ -52,6 +54,7 @@ import { executeExistingOpenClawStateRead } from "./openclaw-state-db-readonly.j
 import { openOpenClawStateDatabase } from "./openclaw-state-db.js";
 import { getOpenClawStatePredecessorSchema } from "./openclaw-state-schema-runtime.js";
 import { OPENCLAW_STATE_SCHEMA_SQL } from "./openclaw-state-schema.js";
+import { CONVERGED_BUILD_KEY } from "./state-upgrade-convergence.js";
 import {
   seedCurrentAgentDatabase,
   snapshotLogical,
@@ -1313,5 +1316,29 @@ it("admits the convergence receipt off the host thread without repeating the mai
         .prepare("SELECT value_json FROM config_machine_state WHERE state_key = ?")
         .get("state.upgrade.convergedBuild")?.value_json,
     ).toEqual(expect.any(String));
+  });
+});
+
+it("skips config and automation migration planning on first boot when the state DB is pre-converged", async () => {
+  await withOpenClawTestState({ label: "startup-preconverged" }, async (state) => {
+    await state.writeConfig({
+      gateway: { mode: "local" },
+      plugins: { enabled: false },
+      agents: { defaults: { model: { primary: "openai/gpt-6-astra" } } },
+    });
+    const buildId = "build-preconverged-1";
+    vi.spyOn(runtimeVersion, "resolveRuntimeServiceBuildId").mockReturnValue(buildId);
+    const { db } = openOpenClawStateDatabase({ env: state.env });
+    writeConfigMachineStateInDatabase(db, CONVERGED_BUILD_KEY, buildId);
+    await closeOpenClawStateDatabaseAsync();
+    const configPlan = vi.spyOn(automaticConfigRepair, "planAutomaticConfigRepair");
+    const automationPlan = vi.spyOn(startupMigrations, "planDoctorStartupMigrations");
+    await withUpgradeLock(state.env, async (lock) => {
+      await expect(
+        lock.run(() => upgradeStateDirectory({ env: state.env, log: { info() {}, warn() {} } })),
+      ).resolves.toEqual({ status: "current" });
+    });
+    expect(configPlan).not.toHaveBeenCalled();
+    expect(automationPlan).not.toHaveBeenCalled();
   });
 });

@@ -7,6 +7,7 @@ import { withPostgresConnection } from "../infra/database-engine/postgres-store-
 import { assertDatabasePortStartupAllowed } from "../infra/database-port-recovery.js";
 import { formatErrorMessageWithCode } from "../infra/errors.js";
 import { acquireStateDatabaseSchemaLease } from "../infra/gateway-state-owner.js";
+import { writeConfigMachineStateInDatabase } from "../state/config-machine-state-write.js";
 import { OPENCLAW_STATE_SCHEMA_VERSION } from "../state/openclaw-state-db-contract.js";
 import { openExistingStatePostgresConnection } from "../state/openclaw-state-db-engine.js";
 import { readStateSchemaContentVersion } from "../state/openclaw-state-db-schema-version.js";
@@ -15,6 +16,10 @@ import {
   withOpenClawStateStartupMigrationCheckpointDatabase,
 } from "../state/openclaw-state-db.js";
 import { resolveOpenClawStateSqlitePath } from "../state/openclaw-state-db.paths.js";
+import {
+  CONVERGED_BUILD_KEY,
+  resolveConvergenceBuildId,
+} from "../state/state-upgrade-convergence.js";
 import { readConfigSnapshotForEngineSelection } from "./config-preflight-snapshot.js";
 
 class StatePreparationError extends Error {}
@@ -22,6 +27,7 @@ class StatePreparationError extends Error {}
 export async function prepareDatabaseState(options: {
   expectedStoreId: string;
   expectedNamespace: string;
+  markConverged?: boolean;
 }) {
   const expectedStoreId = z.uuid().parse(options.expectedStoreId);
   const expectedNamespace = z
@@ -82,13 +88,27 @@ export async function prepareDatabaseState(options: {
       return result.rows.length !== 0;
     });
     lease.assertCurrent();
+    let convergedBuild: string | undefined;
     if (!exists) {
       phase = "writable-bootstrap";
       lease.run(() =>
-        withOpenClawStateStartupMigrationCheckpointDatabase(() => {}, {
-          env: process.env,
-          retireOnClose: true,
-        }),
+        withOpenClawStateStartupMigrationCheckpointDatabase(
+          (db) => {
+            if (!options.markConverged) {
+              return;
+            }
+            const buildId = resolveConvergenceBuildId();
+            if (!buildId) {
+              return;
+            }
+            writeConfigMachineStateInDatabase(db, CONVERGED_BUILD_KEY, buildId);
+            convergedBuild = buildId;
+          },
+          {
+            env: process.env,
+            retireOnClose: true,
+          },
+        ),
       );
     }
     phase = "ready-validation";
@@ -118,6 +138,7 @@ export async function prepareDatabaseState(options: {
       storeId: expectedStoreId,
       namespace: expectedNamespace,
       schemaVersion: OPENCLAW_STATE_SCHEMA_VERSION,
+      ...(convergedBuild ? { convergedBuild } : {}),
     };
   } catch (error) {
     if (error instanceof StatePreparationError) {
