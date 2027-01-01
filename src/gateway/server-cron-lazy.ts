@@ -154,6 +154,13 @@ export function createLazyGatewayCronState(
     getSuspensionBlockerCount() {
       return loaded?.cron.getSuspensionBlockerCount?.() ?? 0;
     },
+    async reconcileAfterSleep(params) {
+      const current = await load();
+      if (!current.cron.reconcileAfterSleep) {
+        throw new Error("cron service does not support sleep reconciliation");
+      }
+      return runWithInstallation(() => current.cron.reconcileAfterSleep!(params));
+    },
     status: bindCron((state) => state.cron.status.bind(state.cron)),
     list: bindCron((state) => state.cron.list.bind(state.cron)),
     listPage: bindCron((state) => state.cron.listPage.bind(state.cron)),
