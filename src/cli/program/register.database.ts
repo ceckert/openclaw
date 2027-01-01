@@ -165,6 +165,11 @@ export function registerDatabaseCommand(program: Command): void {
     .description("Initialize an exact PostgreSQL shared-state target or validate its readiness")
     .requiredOption("--expected-store-id <uuid>", "exact store ID from the existing state anchor")
     .requiredOption("--expected-namespace <namespace>", "exact configured state namespace")
+    .option(
+      "--mark-converged",
+      "record the current build as converged when initializing a new namespace",
+      false,
+    )
     .option("--json", "emit machine-readable JSON", false)
     .action(async (options) => {
       try {

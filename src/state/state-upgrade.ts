@@ -22,9 +22,10 @@ import {
 } from "../infra/schema-migration-diagnostics.js";
 import { sqliteErrorCode } from "../infra/sqlite-error-diagnostics.js";
 import type { LegacyStateDetection } from "../infra/state-migrations.types.js";
-import { resolveRuntimeServiceBuildId, resolveRuntimeServiceCommit, VERSION } from "../version.js";
+import { resolveRuntimeServiceBuildId, VERSION } from "../version.js";
 import { readConfigMachineState } from "./config-machine-state.js";
 import { resolveOpenClawStateSqlitePath } from "./openclaw-state-db.paths.js";
+import { CONVERGED_BUILD_KEY, resolveConvergenceBuildId } from "./state-upgrade-convergence.js";
 import {
   discoverDatabases,
   expectedVersion,
@@ -50,7 +51,6 @@ export type StateUpgradeResult =
   | { status: "current" | "upgraded" }
   | { status: "refused"; reason: string };
 
-const CONVERGED_BUILD_KEY = "state.upgrade.convergedBuild";
 let trialConvergence: { buildId: string; env: NodeJS.ProcessEnv } | undefined;
 
 export async function recordCommittedTrialConvergence(): Promise<void> {
@@ -166,7 +166,7 @@ export async function upgradeStateDirectory(params: {
       }),
     ),
   );
-  const buildId = resolveRuntimeServiceBuildId() ?? resolveRuntimeServiceCommit();
+  const buildId = resolveConvergenceBuildId();
   let convergenceClean = true;
   const warnMigration = (id: string, error: unknown) => {
     convergenceClean = false;

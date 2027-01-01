@@ -66,7 +66,7 @@ describe.skipIf(!connection)("database prepare-state against PostgreSQL", () => 
     return { root, pathname, storeId, namespace };
   }
 
-  async function run(storeId: string, namespace: string, code = 0) {
+  async function run(storeId: string, namespace: string, code = 0, extraArgs: string[] = []) {
     const output: string[] = [];
     vi.spyOn(defaultRuntime, "writeJson").mockImplementation((value) => {
       output.push(JSON.stringify(value));
@@ -85,6 +85,7 @@ describe.skipIf(!connection)("database prepare-state against PostgreSQL", () => 
         "--expected-namespace",
         namespace,
         "--json",
+        ...extraArgs,
       ],
       { from: "user" },
     );
@@ -106,6 +107,13 @@ describe.skipIf(!connection)("database prepare-state against PostgreSQL", () => 
       storeId,
       namespace,
     });
+    expect(
+      (
+        await client.query(
+          `SELECT value_json FROM "${namespace}".config_machine_state WHERE state_key = 'state.upgrade.convergedBuild'`,
+        )
+      ).rows,
+    ).toEqual([]);
     await client.query(
       `INSERT INTO "${namespace}".config_machine_state VALUES ('prepare.proof', 'true', 1)`,
     );
@@ -183,5 +191,36 @@ describe.skipIf(!connection)("database prepare-state against PostgreSQL", () => 
         )
       ).rows,
     ).toHaveLength(1);
+  });
+
+  it("records convergence only when --mark-converged initializes a new namespace", async () => {
+    const { storeId, namespace } = fixture();
+    const prepared = await run(storeId, namespace, 0, ["--mark-converged"]);
+    expect(prepared).toMatchObject({
+      ok: true,
+      status: "prepared",
+      convergedBuild: expect.any(String),
+    });
+    expect(
+      (
+        await client.query(
+          `SELECT value_json FROM "${namespace}".config_machine_state WHERE state_key = 'state.upgrade.convergedBuild'`,
+        )
+      ).rows,
+    ).toEqual([{ value_json: JSON.stringify(prepared.convergedBuild) }]);
+
+    await client.query(
+      `UPDATE "${namespace}".config_machine_state SET value_json = '"earlier-build"' WHERE state_key = 'state.upgrade.convergedBuild'`,
+    );
+    const repeated = await run(storeId, namespace, 0, ["--mark-converged"]);
+    expect(repeated).toMatchObject({ ok: true, status: "ready" });
+    expect(repeated.convergedBuild).toBeUndefined();
+    expect(
+      (
+        await client.query(
+          `SELECT value_json FROM "${namespace}".config_machine_state WHERE state_key = 'state.upgrade.convergedBuild'`,
+        )
+      ).rows,
+    ).toEqual([{ value_json: '"earlier-build"' }]);
   });
 });
