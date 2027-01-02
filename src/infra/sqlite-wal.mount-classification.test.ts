@@ -82,3 +82,40 @@ it("preserves WAL policy when mount classification fails without timing out", ()
   expect(journalMode(resources.file())).toEqual({ journal_mode: "wal" });
   expect(childProcess.execFileSync).toHaveBeenCalledTimes(1);
 });
+
+it.runIf(process.platform !== "win32")(
+  "climbs to an existing parent when a candidate agent directory disappears before realpath",
+  async () => {
+    const { resolvePathJournalPolicy } = await import("./sqlite-wal-filesystem.js");
+    const root = fs.realpathSync(resources.dir("openclaw-sqlite-vanishing-agent-"));
+    const agentDir = path.join(root, "agents", "retired-agent", "agent");
+    fs.mkdirSync(agentDir, { recursive: true });
+    const databasePath = path.join(agentDir, "openclaw-agent.sqlite");
+    const expected = resolvePathJournalPolicy(path.dirname(agentDir));
+    const realpathSync = fs.realpathSync;
+    let removed = false;
+    vi.spyOn(fs, "realpathSync").mockImplementation((target, options) => {
+      if (!removed && String(target) === agentDir) {
+        removed = true;
+        fs.rmSync(agentDir, { recursive: true, force: true });
+      }
+      return realpathSync(target, options);
+    });
+
+    expect(resolvePathJournalPolicy(databasePath)).toBe(expected);
+    expect(removed).toBe(true);
+  },
+);
+
+it.runIf(process.platform !== "win32")(
+  "propagates I/O errors resolving an existing volume",
+  async () => {
+    const { resolvePathJournalPolicy } = await import("./sqlite-wal-filesystem.js");
+    const root = resources.dir("openclaw-sqlite-realpath-error-");
+    const error = Object.assign(new Error("cannot resolve volume"), { code: "EIO" });
+    vi.spyOn(fs, "realpathSync").mockImplementationOnce(() => {
+      throw error;
+    });
+    expect(() => resolvePathJournalPolicy(root)).toThrow(error);
+  },
+);
