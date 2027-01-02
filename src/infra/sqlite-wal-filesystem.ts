@@ -34,10 +34,15 @@ function findExistingVolumePaths(
 ): { canonicalPath: string; originalPath: string } | null {
   let current = path.resolve(targetPath);
   while (true) {
-    let stats: ReturnType<typeof fs.statSync>;
+    let stats: ReturnType<typeof fs.statSync> | undefined;
+    let existingPath: string;
     try {
       stats = fs.statSync(current);
-    } catch {
+      existingPath = fs.realpathSync(current);
+    } catch (error) {
+      if (stats && !hasErrnoCode(error, "ENOENT")) {
+        throw error;
+      }
       const parent = path.dirname(current);
       if (parent === current) {
         return null;
@@ -45,7 +50,6 @@ function findExistingVolumePaths(
       current = parent;
       continue;
     }
-    const existingPath = fs.realpathSync(current);
     return {
       canonicalPath: stats.isDirectory() ? existingPath : path.dirname(existingPath),
       originalPath: stats.isDirectory() ? current : path.dirname(current),

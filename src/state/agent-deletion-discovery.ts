@@ -180,13 +180,22 @@ export function createAgentDatabaseDeletionClassifier(params: {
         (artifactDirectories !== undefined ||
           (isPersistentOpenClawAgentDatabasePath(target.path, params.env) &&
             (configuredTargets().includes(target) ||
-              isPathInside(
-                fs.realpathSync.native(resolveStateDir(params.env)),
-                fs.realpathSync.native(target.path),
-              )))),
+              isExistingPathInsideStateDir(resolveStateDir(params.env), target.path)))),
     );
     return !surviving ? deletion : unknown;
   };
+}
+
+function isExistingPathInsideStateDir(stateDir: string, targetPath: string): boolean {
+  const root = fs.realpathSync.native(stateDir);
+  try {
+    return isPathInside(root, fs.realpathSync.native(targetPath));
+  } catch (error) {
+    if (!hasErrnoCode(error, "ENOENT")) {
+      throw error;
+    }
+    return false;
+  }
 }
 
 export function createRetainedAgentDatabaseMatcher(
